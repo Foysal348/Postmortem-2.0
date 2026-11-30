@@ -12,6 +12,7 @@ dependencies = [
     "networkx==3.4.2",
     "httpx==0.28.1",
     "pydantic==2.10.5",
+    "pip==26.3",  # resolver worker: pip install --dry-run --report (R7.2)
 ]
 
 [dependency-groups]

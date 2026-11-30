@@ -214,17 +214,17 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Assert graph + evidence render with correct status classes
     - _Requirements: R1.1–R1.6, R2.1–R2.4, R3.1–R3.3, R4.1–R4.2, R9.1_
 
-- [~] 13. Checkpoint — P0 complete
+- [x] 13. Checkpoint — P0 complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 14. [P1 Optional] Implement R7 simulation engine — surgery/
-  - [~] 14.1 Implement surgery/operations.py: build edited manifest and exact line diff
+- [x] 14. [P1 Optional] Implement R7 simulation engine — surgery/
+  - [x] 14.1 Implement surgery/operations.py: build edited manifest and exact line diff
     - Implement `build_edited_manifest(original, op) -> EditedManifest` for `remove_pin` (delete line), `set_pin` (replace specifier), `force_remove` (no manifest change)
     - Implement `compute_diff(original, edited) -> list[DiffLine]` with exact line-level diff (added/removed/unchanged, with line numbers)
     - R7.5: comparison view composes up to three Operation results side by side
     - _Requirements: R7.1, R7.5_
 
-  - [~] 14.2 Implement surgery/worker.py: isolated pip dry-run resolver
+  - [x] 14.2 Implement surgery/worker.py: isolated pip dry-run resolver
     - Implement `run_resolver(edited_manifest, timeout=60) -> ResolutionResult`
     - R7.2: run `pip install --dry-run --ignore-installed --only-binary=:all: --python-version 3.12 --platform manylinux2014_x86_64 --target <tmpdir> --report -` as subprocess with `shell=False`, cleared environment, fixed PyPI index, hard timeout
     - R7.3: on failure, extract resolver conflict message into `error`
@@ -232,12 +232,12 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Security: argument list built from parsed/allowlisted objects, never raw text; `--only-binary=:all:` prevents sdist execution; temp dir cleaned up; no secrets in logs
     - _Requirements: R7.2, R7.3, R7.4_
 
-  - [ ]* 14.3 Write property test P7: operation diff application is exact
+  - [x]* 14.3 Write property test P7: operation diff application is exact
     - **Property 7: Operation diff application is exact** — applying the computed line diff to the original manifest yields the edited manifest exactly
     - **Validates: Requirements 7.1**
     - Generator: random operations and original manifests
 
-  - [~] 14.4 Implement P1 API endpoint: POST /api/patients/{id}/operations
+  - [x] 14.4 Implement P1 API endpoint: POST /api/patients/{id}/operations
     - Accept `Operation` request; call `build_edited_manifest` + `compute_diff` + `run_resolver`; return diff, resolution, osv_before, osv_after per the API design
     - _Requirements: R7.1–R7.5_
 

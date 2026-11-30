@@ -1,7 +1,7 @@
 """
 FastAPI routes and orchestration for PostMortem 2.0 (P0 API).
 
-Endpoints (P0 only; P1 /operations and report routes are not implemented here):
+Endpoints (P0, plus the P1 /operations route; report routes are not implemented here):
 - GET  /                                 the autopsy table page (templates/index.html)
 - GET  /api                              JSON index of the API
 - GET  /static/...                       CSS, JS and vendored Cytoscape for the page
@@ -9,6 +9,8 @@ Endpoints (P0 only; P1 /operations and report routes are not implemented here):
 - POST /api/patients/sample               create the demo patient from samples/legacy_flask_requests.txt
 - GET  /api/patients/{id}                 declared graph + conflicts + OSV, as JSON
 - POST /api/patients/{id}/force-remove    blast radius of a hypothetical removal (R6)
+- POST /api/patients/{id}/operations      simulate remove_pin / set_pin / force_remove:
+                                          edited manifest, exact diff, pip dry-run (R7)
 
 Orchestration of GET /api/patients/{id} (built once per patient, then memoized):
   metadata (R2) -> declared graph (R3) -> detect_conflicts + mark_conflicts (R4)
@@ -49,12 +51,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
@@ -75,6 +78,9 @@ from app.graph import (
     mark_conflicts,
 )
 from app.models import (
+    Operation,
+    ParsedRequirement,
+    ResolutionResult,
     Conflict,
     NodeStatus,
     OSVResult,
@@ -83,6 +89,8 @@ from app.models import (
     ValidationResult,
 )
 from app.osv import query_vulnerabilities
+from app.surgery.operations import OperationError, build_edited_manifest, compute_diff, unified_diff
+from app.surgery.worker import run_resolver
 from app.validate import validate_manifest
 from app.visual import VISUAL_LANGUAGE
 
@@ -136,6 +144,7 @@ class Analysis:
 class Patient:
     id: str
     validation: ValidationResult
+    text: str = ""  # the uploaded manifest, in memory for the session only (R7.1 diff)
     analysis: Optional[Analysis] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -147,8 +156,8 @@ class PatientStore:
         self._max = max_patients
         self._items: OrderedDict[str, Patient] = OrderedDict()
 
-    def create(self, validation: ValidationResult) -> Patient:
-        patient = Patient(id=uuid.uuid4().hex, validation=validation)
+    def create(self, validation: ValidationResult, text: str = "") -> Patient:
+        patient = Patient(id=uuid.uuid4().hex, validation=validation, text=text)
         self._items[patient.id] = patient
         while len(self._items) > self._max:
             self._items.popitem(last=False)
@@ -544,7 +553,7 @@ def _create_patient(app: FastAPI, text: str, extra: Optional[dict[str, Any]] = N
             content={"patient_id": None, "rejected": True, "errors": errors, "requirements": [], "summary": summary},
         )
 
-    patient = app.state.patients.create(validation)
+    patient = app.state.patients.create(validation, text)
     content = {
         "patient_id": patient.id,
         "requirements": [_requirement_json(r) for r in validation.requirements],
@@ -644,16 +653,120 @@ async def force_remove_route(
     return result.model_dump(mode="json")
 
 
+# --- P1: simulate operations (R7) --------------------------------------------------
+
+MAX_OPERATIONS = 10
+SURVIVES = "The patient survives: constraints satisfied - runtime not tested"
+DOES_NOT_SURVIVE = "The patient does not survive this surgery: pip found no installable set"
+
+
+def _osv_counts(pv: Optional[PackageVulns], version: Optional[str]) -> dict[str, Any]:
+    if pv is None:
+        return {"version": version, "raw_count": None, "dedup_count": None, "is_unknown": True,
+                "unknown_reason": OSV_NOT_QUERIED_REASON, "label": f"Vulnerability status unknown: {OSV_NOT_QUERIED_REASON}"}
+    return {"version": pv.version, "raw_count": pv.raw_count, "dedup_count": pv.dedup_count,
+            "is_unknown": pv.is_unknown, "unknown_reason": pv.unknown_reason, "label": pv.label}
+
+
+def _parse_operations(body: Any) -> list[Operation]:
+    """Accept {"operations": [...]} or a single operation object (design.md example)."""
+    if isinstance(body, dict) and "kind" in body:
+        items = [body]
+    elif isinstance(body, dict) and isinstance(body.get("operations", []), list):
+        items = body.get("operations", [])
+    else:
+        raise HTTPException(status_code=422, detail='Send {"operations": [{"kind": ..., "package": ...}]}')
+    if len(items) > MAX_OPERATIONS:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_OPERATIONS} operations per request")
+    try:
+        return [Operation.model_validate(item) for item in items]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid operation: {exc.errors()[0]['msg'] if hasattr(exc, 'errors') else exc}")
+
+
+@router.post("/api/patients/{patient_id}/operations")
+async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
+    """
+    Simulate operations on the manifest (R7.1-R7.4): edited manifest, exact diff, pip
+    dry-run for the fixed target, OSV before vs after. Nothing changes on the server.
+    An empty list resolves the manifest as uploaded (the baseline). The client compares
+    up to three candidates by calling this once per candidate (R7.5).
+    """
+    patient = _get_patient(request.app, patient_id)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The body must be JSON")
+    operations = _parse_operations(body)
+    started = time.perf_counter()
+    analysis = await _ensure_analysis(request.app, patient)
+
+    impacts = []
+    for op in operations:
+        if op.kind == "force_remove":
+            try:
+                impacts.append(force_remove(analysis.graph, op.package).model_dump(mode="json"))
+            except PackageNotInGraph as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+    try:
+        edited = build_edited_manifest(patient.text, operations)
+    except OperationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    resolver_started = time.perf_counter()
+    resolution = await request.app.state.resolver(edited.requirements)
+    resolver_seconds = time.perf_counter() - resolver_started
+
+    osv_before = {
+        node.id: _osv_counts(analysis.osv.get(node.id), str(node.pinned_version))
+        for node in analysis.graph.nodes()
+        if node.pinned_version is not None
+    }
+    osv_after = None
+    if resolution.ok and resolution.resolved:
+        after = await query_vulnerabilities(list(resolution.resolved.items()), _cache(request.app), _client(request.app))
+        osv_after = {name: _osv_counts(after.per_package.get((name, version)), version)
+                     for name, version in resolution.resolved.items()}
+
+    diff = compute_diff(patient.text, edited.text)
+    return {
+        "patient_id": patient.id,
+        "operations": [op.model_dump() for op in operations],
+        "notes": edited.notes,
+        "changed": edited.changed,
+        "edited_manifest": edited.text,
+        "diff": [
+            {**d.model_dump(), "line": d.new_line if d.type == "added" else d.old_line}
+            for d in diff
+        ],
+        "unified_diff": unified_diff(patient.text, edited.text),
+        "resolution": resolution.model_dump(mode="json"),
+        "verdict": SURVIVES if resolution.ok else DOES_NOT_SURVIVE,
+        "osv_before": osv_before,
+        "osv_after": osv_after,
+        "force_remove": impacts,
+        "timing": {
+            "resolver_seconds": round(resolver_seconds, 2),
+            "total_seconds": round(time.perf_counter() - started, 2),
+        },
+    }
+
 # --- app factory --------------------------------------------------------------------
 
 
+Resolver = Callable[[list[ParsedRequirement]], Awaitable[ResolutionResult]]
+
+
 def create_app(
-    cache: Optional[Cache] = None, http_client: Optional[httpx.AsyncClient] = None
+    cache: Optional[Cache] = None,
+    http_client: Optional[httpx.AsyncClient] = None,
+    resolver: Optional[Resolver] = None,
 ) -> FastAPI:
     """
     Build the FastAPI app. Tests pass an in-memory Cache and an httpx client on a
     MockTransport; at runtime both are created here / in the lifespan. A client passed
-    in is owned by the caller and is not closed on shutdown.
+    in is owned by the caller and is not closed on shutdown. Tests pass a fake
+    `resolver` instead of running pip.
     """
 
     @asynccontextmanager
@@ -678,6 +791,7 @@ def create_app(
     app.state.http_client = http_client
     app.state.owns_http_client = False
     app.state.patients = PatientStore()
+    app.state.resolver = resolver or run_resolver
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

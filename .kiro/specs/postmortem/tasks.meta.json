@@ -380,6 +380,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630568894
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796052372346
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796052383866
       }
     ],
     "14.1 Implement surgery/operations.py: build edited manifest and exact line diff": [
@@ -387,6 +397,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630569439
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053143721
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053652446
       }
     ],
     "14.2 Implement surgery/worker.py: isolated pip dry-run resolver": [
@@ -394,6 +414,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630570216
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053396437
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796054196469
       }
     ],
     "14.4 Implement P1 API endpoint: POST /api/patients/{id}/operations": [
@@ -401,6 +431,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630570854
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053704896
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796054199642
       }
     ],
     "15.1 Implement report.py Markdown and JSON export": [
@@ -558,6 +598,25 @@
         "executionId": "11ac9467-6efa-426f-a877-03cebe202782",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796045581215
+      }
+    ],
+    "14.3 Write property test P7: operation diff application is exact": [
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053599144
+      },
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796053652216
+      }
+    ],
+    "14. [P1 Optional] Implement R7 simulation engine — surgery/": [
+      {
+        "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796054200537
       }
     ]
   }
