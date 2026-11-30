@@ -2,15 +2,21 @@
 Visual Language for the autopsy table (R9.1).
 
 One table maps API data to CSS class names and legend labels, so every visual state
-is derived from a data field (design.md, "Data-driven visual classes"). The page will
-embed VISUAL_LANGUAGE with Jinja's |tojson and the JS will look classes up here
-instead of keeping its own mapping.
+is derived from a data field (design.md, "Data-driven visual classes"). The page
+embeds VISUAL_LANGUAGE with Jinja's |tojson and renders the legend from it; the JS
+reads the same table and mirrors the small helpers below instead of keeping its own
+mapping (app/static/js/app.js: nodeKind, ecgStateFor).
 
-Node kinds come from the node's `status` in GET /api/patients/{id}. A vulnerable node
-is split by severity: if none of its findings carries a known severity it is
-"vulnerable-unknown-severity" (grey glow), never treated as critical (R5.5).
-Any status this table does not know renders as "unknown" fog, never as healthy
-(principle 3: Unknown is never green).
+Sections:
+- nodes:   one entry per node kind, from the node's `status` in GET /api/patients/{id}.
+           A vulnerable node with no known severity is "vulnerable-unknown-severity"
+           (grey glow), never treated as critical (R5.5). Any status this table does
+           not know renders as "unknown" fog, never as healthy (Unknown is never green).
+- markers: extra classes. A conflict or unknown node that also has OSV findings gets
+           the "has-findings" infection ring, so neither fact is lost.
+- edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
+           Unknown), else "normal".
+- ecg:     heart monitor states for the whole patient, see ecg_state().
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "healthy": {
             "classes": ["node-healthy"],
             "label": "Healthy",
+            "glyph": "\u25cb",
             "legend": (
                 "Pale bone: pinned, metadata recovered, no conflict and no known OSV "
                 "record. Not a guarantee: no OSV record does not mean safe."
@@ -32,6 +39,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "vulnerable": {
             "classes": ["node-vuln"],
             "label": "Vulnerable",
+            "glyph": "\u2623",
             "legend": (
                 "Green infection glow: at least one known OSV finding for this exact "
                 "version. A known OSV finding is not proof of exploitability."
@@ -40,6 +48,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "vulnerable-unknown-severity": {
             "classes": ["node-vuln", "sev-unknown"],
             "label": "Vulnerable (severity unknown)",
+            "glyph": "\u2623",
             "legend": (
                 "Grey glow: known OSV finding whose record gives no severity. Shown as "
                 "severity unknown, never as critical."
@@ -48,6 +57,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "conflict": {
             "classes": ["node-conflict"],
             "label": "Conflict",
+            "glyph": "\u2716",
             "legend": (
                 "Red artery: a package in this graph declares a requirement that the "
                 "pinned version does not satisfy."
@@ -56,9 +66,28 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "unknown": {
             "classes": ["node-unknown"],
             "label": "Unknown",
+            "glyph": "?",
             "legend": (
                 "Fog - Unknown: no evidence. Metadata or OSV status could not be "
                 "recovered, or the package is unpinned."
+            ),
+        },
+    },
+    "markers": {
+        "has-findings": {
+            "classes": ["has-findings"],
+            "label": "Also infected",
+            "legend": (
+                "Green ring around a conflict or unknown organ: it also has known OSV "
+                "findings. Not proof of exploitability."
+            ),
+        },
+        "has-findings-unknown-severity": {
+            "classes": ["has-findings", "sev-unknown"],
+            "label": "Also infected (severity unknown)",
+            "legend": (
+                "Grey ring: a conflict or unknown organ whose known OSV findings give "
+                "no severity. Never treated as critical."
             ),
         },
     },
@@ -78,6 +107,50 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
                 "The requirer's specifier excludes the version pinned in the manifest."
             ),
         },
+        "unknown": {
+            "classes": ["edge-unknown"],
+            "label": "Fogged vessel",
+            "legend": (
+                "Dotted amber: the required package is Unknown: no evidence, so this "
+                "requirement cannot be checked."
+            ),
+        },
+    },
+    "ecg": {
+        "idle": {
+            "classes": ["ecg-idle"],
+            "label": "Waiting for a patient",
+            "legend": "Dim, flat trace: nobody is on the slab yet.",
+        },
+        "steady": {
+            "classes": ["ecg-steady"],
+            "label": "Steady",
+            "legend": (
+                "Even rhythm: no conflicts, no unknowns and no known OSV records. "
+                "Not a guarantee."
+            ),
+        },
+        "weak": {
+            "classes": ["ecg-weak"],
+            "label": "Weak signal",
+            "legend": "Faint, shallow beats: at least one organ is Unknown: no evidence.",
+        },
+        "infected": {
+            "classes": ["ecg-infected"],
+            "label": "Fever",
+            "legend": (
+                "Fast, uneven beats: at least one known OSV finding. Not proof of "
+                "exploitability."
+            ),
+        },
+        "arrhythmia": {
+            "classes": ["ecg-arrhythmia"],
+            "label": "Arrhythmia",
+            "legend": (
+                "Erratic, near-flat trace with sudden spikes: at least one conflict "
+                "(torn artery)."
+            ),
+        },
     },
 }
 
@@ -91,11 +164,25 @@ def _severity_labels(
     return [f.get("severity_label") for f in entry.get("findings") or []]
 
 
+def _has_known_severity(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]]
+) -> bool:
+    return any(
+        label and label != SEVERITY_UNKNOWN
+        for label in _severity_labels(node, vulnerabilities)
+    )
+
+
+def _has_findings(node: Mapping[str, Any]) -> bool:
+    count = node.get("finding_count")
+    return node.get("vulnerable") is True or (isinstance(count, int) and count > 0)
+
+
 def node_kind(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> str:
     """
-    Table key for one node of GET /api/patients/{id}.
+    Table key (VISUAL_LANGUAGE["nodes"]) for one node of GET /api/patients/{id}.
 
     `vulnerabilities` is the payload's top-level "vulnerabilities" dict, where the
     findings and their severity labels live. A vulnerable node with no known severity
@@ -104,8 +191,7 @@ def node_kind(
     """
     status = node.get("status")
     if status == "vulnerable":
-        labels = _severity_labels(node, vulnerabilities)
-        if any(label and label != SEVERITY_UNKNOWN for label in labels):
+        if _has_known_severity(node, vulnerabilities):
             return "vulnerable"
         return "vulnerable-unknown-severity"
     if status in _DIRECT_NODE_KINDS:
@@ -113,18 +199,65 @@ def node_kind(
     return "unknown"
 
 
+def node_marker(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """Table key (VISUAL_LANGUAGE["markers"]) for a conflict/unknown node with findings."""
+    if node_kind(node, vulnerabilities) not in ("conflict", "unknown"):
+        return None
+    if not _has_findings(node):
+        return None
+    if _has_known_severity(node, vulnerabilities):
+        return "has-findings"
+    return "has-findings-unknown-severity"
+
+
 def node_classes(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> list[str]:
     """CSS classes for one node of GET /api/patients/{id}."""
-    return list(VISUAL_LANGUAGE["nodes"][node_kind(node, vulnerabilities)]["classes"])
+    classes = list(VISUAL_LANGUAGE["nodes"][node_kind(node, vulnerabilities)]["classes"])
+    marker = node_marker(node, vulnerabilities)
+    if marker is not None:
+        classes += VISUAL_LANGUAGE["markers"][marker]["classes"]
+    return classes
 
 
-def edge_kind(edge: Mapping[str, Any]) -> str:
-    """Table key for one edge of GET /api/patients/{id} (uses its `conflict` flag)."""
-    return "conflict" if edge.get("conflict") is True else "normal"
+def edge_kind(
+    edge: Mapping[str, Any], nodes_by_id: Optional[Mapping[str, Mapping[str, Any]]] = None
+) -> str:
+    """
+    Table key (VISUAL_LANGUAGE["edges"]) for one edge of GET /api/patients/{id}.
+    A true conflict flag wins; otherwise an edge into an Unknown node is "unknown".
+    """
+    if edge.get("conflict") is True:
+        return "conflict"
+    target = (nodes_by_id or {}).get(edge.get("target"))
+    if target is not None and node_kind(target) == "unknown":
+        return "unknown"
+    return "normal"
 
 
-def edge_classes(edge: Mapping[str, Any]) -> list[str]:
+def edge_classes(
+    edge: Mapping[str, Any], nodes_by_id: Optional[Mapping[str, Mapping[str, Any]]] = None
+) -> list[str]:
     """CSS classes for one edge of GET /api/patients/{id}."""
-    return list(VISUAL_LANGUAGE["edges"][edge_kind(edge)]["classes"])
+    return list(VISUAL_LANGUAGE["edges"][edge_kind(edge, nodes_by_id)]["classes"])
+
+
+def ecg_state(payload: Optional[Mapping[str, Any]]) -> str:
+    """
+    Heart monitor state (VISUAL_LANGUAGE["ecg"]) for a whole GET /api/patients/{id}
+    payload. Precedence: conflicts > known OSV findings > anything not healthy.
+    "steady" only when every node is healthy.
+    """
+    if not payload:
+        return "idle"
+    nodes = payload.get("nodes") or []
+    if payload.get("conflicts") or any(n.get("status") == "conflict" for n in nodes):
+        return "arrhythmia"
+    if any(_has_findings(n) or n.get("status") == "vulnerable" for n in nodes):
+        return "infected"
+    if not nodes or any(n.get("status") != "healthy" for n in nodes):
+        return "weak"
+    return "steady"

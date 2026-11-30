@@ -4,6 +4,7 @@ FastAPI routes and orchestration for PostMortem 2.0 (P0 API).
 Endpoints (P0 only; P1 /operations and report routes are not implemented here):
 - GET  /                                 the autopsy table page (templates/index.html)
 - GET  /api                              JSON index of the API
+- GET  /static/...                       CSS, JS and vendored Cytoscape for the page
 - POST /api/patients                      upload a manifest (multipart "file" or JSON {"text"})
 - POST /api/patients/sample               create the demo patient from samples/legacy_flask_requests.txt
 - GET  /api/patients/{id}                 declared graph + conflicts + OSV, as JSON
@@ -58,6 +59,7 @@ from typing import Any, AsyncIterator, Optional
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
@@ -81,6 +83,7 @@ from app.models import (
 )
 from app.osv import query_vulnerabilities
 from app.validate import validate_manifest
+from app.visual import VISUAL_LANGUAGE
 
 # --- limits and constants ---------------------------------------------------
 
@@ -93,6 +96,9 @@ MAX_PATIENTS = 200  # oldest patients are evicted beyond this (memory bound)
 SAMPLE_NAME = "legacy_flask_requests"
 SAMPLE_PATH = Path(__file__).resolve().parent.parent / "samples" / f"{SAMPLE_NAME}.txt"
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Legend sections, in display order: (VISUAL_LANGUAGE key, heading).
+LEGEND_SECTIONS = [("nodes", "Organs"), ("markers", "Markers"), ("edges", "Vessels"), ("ecg", "Heart monitor")]
 
 TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64"
 GRAPH_LABEL = (
@@ -550,7 +556,13 @@ async def index_page(request: Request) -> HTMLResponse:
     return TEMPLATES.TemplateResponse(
         request,
         "index.html",
-        {"name": APP_NAME, "tagline": TAGLINE, "target_environment": TARGET_ENV_LABEL},
+        {
+            "name": APP_NAME,
+            "tagline": TAGLINE,
+            "target_environment": TARGET_ENV_LABEL,
+            "visual_language": VISUAL_LANGUAGE,
+            "legend_sections": LEGEND_SECTIONS,
+        },
     )
 
 
@@ -640,6 +652,7 @@ def create_app(
     app.state.owns_http_client = False
     app.state.patients = PatientStore()
     app.include_router(router)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
 
 

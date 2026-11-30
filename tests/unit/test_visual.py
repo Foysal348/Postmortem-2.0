@@ -7,14 +7,20 @@ import pytest
 from app.visual import (
     SEVERITY_UNKNOWN,
     VISUAL_LANGUAGE,
+    ecg_state,
     edge_classes,
     edge_kind,
     node_classes,
     node_kind,
+    node_marker,
 )
 
-NODE_KINDS = {"healthy", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"}
-EDGE_KINDS = {"normal", "conflict"}
+SECTIONS = {
+    "nodes": {"healthy", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"},
+    "markers": {"has-findings", "has-findings-unknown-severity"},
+    "edges": {"normal", "conflict", "unknown"},
+    "ecg": {"idle", "steady", "weak", "infected", "arrhythmia"},
+}
 
 
 def _node(node_id="pkg", status="healthy", finding_count=0):
@@ -48,6 +54,23 @@ def _vulns(node_id, *severity_labels):
     }
 
 
+def _edge(conflict=None, target="urllib3"):
+    edge = {
+        "source": "requests",
+        "target": target,
+        "specifier": "<1.24,>=1.21.1",
+        "marker": None,
+        "evidence": {"source": "pypi-json", "url": "https://pypi.org/pypi/requests/2.19.0/json"},
+    }
+    if conflict is not None:
+        edge["conflict"] = conflict
+    return edge
+
+
+def _payload(*nodes, conflicts=()):
+    return {"nodes": list(nodes), "edges": [], "conflicts": list(conflicts), "vulnerabilities": {}}
+
+
 def _all_copy():
     for section in VISUAL_LANGUAGE.values():
         for entry in section.values():
@@ -58,9 +81,8 @@ def _all_copy():
 # --- the table ---------------------------------------------------------------
 
 
-def test_table_has_exactly_the_agreed_kinds():
-    assert set(VISUAL_LANGUAGE["nodes"]) == NODE_KINDS
-    assert set(VISUAL_LANGUAGE["edges"]) == EDGE_KINDS
+def test_table_has_exactly_the_agreed_sections_and_kinds():
+    assert {name: set(entries) for name, entries in VISUAL_LANGUAGE.items()} == SECTIONS
 
 
 def test_every_entry_has_classes_label_and_legend():
@@ -78,7 +100,16 @@ def test_design_class_names():
     assert nodes["vulnerable-unknown-severity"]["classes"] == ["node-vuln", "sev-unknown"]
     assert nodes["conflict"]["classes"] == ["node-conflict"]
     assert nodes["unknown"]["classes"] == ["node-unknown"]
+    assert VISUAL_LANGUAGE["markers"]["has-findings"]["classes"] == ["has-findings"]
     assert VISUAL_LANGUAGE["edges"]["conflict"]["classes"] == ["edge-conflict"]
+    assert VISUAL_LANGUAGE["edges"]["unknown"]["classes"] == ["edge-unknown"]
+
+
+def test_status_is_never_shown_by_colour_alone():
+    nodes = VISUAL_LANGUAGE["nodes"]
+    glyphs = {kind: nodes[kind]["glyph"] for kind in ("healthy", "vulnerable", "conflict", "unknown")}
+    assert all(glyphs.values())
+    assert len(set(glyphs.values())) == len(glyphs)
 
 
 def test_table_is_json_serializable():
@@ -86,15 +117,19 @@ def test_table_is_json_serializable():
 
 
 def test_unknown_severity_is_never_styled_or_labelled_critical():
-    entry = VISUAL_LANGUAGE["nodes"]["vulnerable-unknown-severity"]
-    assert not any("critical" in c for c in entry["classes"])
-    assert "critical" not in entry["label"].lower()
+    for entry in (
+        VISUAL_LANGUAGE["nodes"]["vulnerable-unknown-severity"],
+        VISUAL_LANGUAGE["markers"]["has-findings-unknown-severity"],
+    ):
+        assert not any("critical" in c for c in entry["classes"])
+        assert "critical" not in entry["label"].lower()
 
 
 def test_only_the_healthy_entry_uses_healthy_classes():
-    for kind, entry in VISUAL_LANGUAGE["nodes"].items():
-        if kind != "healthy":
-            assert "node-healthy" not in entry["classes"]
+    for name, section in VISUAL_LANGUAGE.items():
+        for kind, entry in section.items():
+            if (name, kind) != ("nodes", "healthy"):
+                assert "node-healthy" not in entry["classes"]
 
 
 def test_required_honesty_labels():
@@ -103,6 +138,7 @@ def test_required_honesty_labels():
     assert "no OSV record does not mean safe" in nodes["healthy"]["legend"]
     assert "Unknown: no evidence" in nodes["unknown"]["legend"]
     assert "not proof of exploitability" in nodes["vulnerable"]["legend"]
+    assert "Not a guarantee" in VISUAL_LANGUAGE["ecg"]["steady"]["legend"]
 
 
 def test_copy_never_claims_safety_death_or_exploitability():
@@ -119,6 +155,7 @@ def test_copy_never_claims_safety_death_or_exploitability():
 @pytest.mark.parametrize("status", ["healthy", "conflict", "unknown"])
 def test_direct_statuses_map_to_their_own_kind(status):
     assert node_kind(_node(status=status)) == status
+    assert node_classes(_node(status=status)) == VISUAL_LANGUAGE["nodes"][status]["classes"]
 
 
 def test_vulnerable_with_known_severity():
@@ -148,9 +185,30 @@ def test_missing_severity_label_counts_as_unknown():
     assert node_kind(node, _vulns("idna", "")) == "vulnerable-unknown-severity"
 
 
-def test_conflict_with_findings_stays_conflict():
+def test_vulnerable_nodes_get_no_extra_marker():
+    node = _node("flask", "vulnerable", finding_count=2)
+    assert node_marker(node, _vulns("flask", "HIGH")) is None
+
+
+def test_conflict_with_findings_also_shows_the_infection_ring():
     node = _node("urllib3", "conflict", finding_count=13)
-    assert node_classes(node, _vulns("urllib3", "HIGH")) == ["node-conflict"]
+    assert node_marker(node, _vulns("urllib3", "HIGH")) == "has-findings"
+    assert node_classes(node, _vulns("urllib3", "HIGH")) == ["node-conflict", "has-findings"]
+
+
+def test_conflict_with_unknown_severity_findings_gets_a_grey_ring():
+    node = _node("urllib3", "conflict", finding_count=1)
+    vulns = _vulns("urllib3", SEVERITY_UNKNOWN)
+    assert node_classes(node, vulns) == ["node-conflict", "has-findings", "sev-unknown"]
+
+
+def test_unknown_with_findings_keeps_its_fog_and_gets_the_ring():
+    node = _node("markupsafe", "unknown", finding_count=1)
+    assert node_classes(node, _vulns("markupsafe", "LOW")) == ["node-unknown", "has-findings"]
+
+
+def test_conflict_without_findings_has_no_ring():
+    assert node_classes(_node("requests", "conflict")) == ["node-conflict"]
 
 
 @pytest.mark.parametrize("status", [None, "", "HEALTHY", "resolved", "pending"])
@@ -170,19 +228,6 @@ def test_node_classes_returns_a_copy():
 # --- edge mapping on payload-shaped data ---------------------------------------
 
 
-def _edge(conflict):
-    edge = {
-        "source": "requests",
-        "target": "urllib3",
-        "specifier": "<1.24,>=1.21.1",
-        "marker": None,
-        "evidence": {"source": "pypi-json", "url": "https://pypi.org/pypi/requests/2.19.0/json"},
-    }
-    if conflict is not None:
-        edge["conflict"] = conflict
-    return edge
-
-
 def test_conflict_edge_is_a_torn_artery():
     assert edge_kind(_edge(True)) == "conflict"
     assert edge_classes(_edge(True)) == ["edge-conflict"]
@@ -192,3 +237,74 @@ def test_conflict_edge_is_a_torn_artery():
 def test_only_a_true_conflict_flag_tears_the_artery(flag):
     assert edge_kind(_edge(flag)) == "normal"
     assert edge_classes(_edge(flag)) == ["edge-normal"]
+
+
+def test_edge_into_an_unknown_node_is_dotted_amber():
+    nodes = {"markupsafe": _node("markupsafe", "unknown")}
+    edge = _edge(False, target="markupsafe")
+    assert edge_kind(edge, nodes) == "unknown"
+    assert edge_classes(edge, nodes) == ["edge-unknown"]
+
+
+def test_edge_into_a_node_with_unrecognised_status_is_dotted_amber():
+    target = _node("odd")
+    target["status"] = "pending"
+    assert edge_kind(_edge(False, target="odd"), {"odd": target}) == "unknown"
+
+
+def test_conflict_flag_wins_over_unknown_target():
+    nodes = {"urllib3": _node("urllib3", "unknown")}
+    assert edge_kind(_edge(True), nodes) == "conflict"
+
+
+def test_edge_into_a_known_node_is_normal():
+    nodes = {"urllib3": _node("urllib3", "vulnerable", finding_count=1)}
+    assert edge_kind(_edge(False), nodes) == "normal"
+
+
+def test_edge_with_unlisted_target_is_normal():
+    assert edge_kind(_edge(False, target="ghost"), {}) == "normal"
+
+
+# --- heart monitor ----------------------------------------------------------
+
+
+def test_ecg_idle_without_a_patient():
+    assert ecg_state(None) == "idle"
+    assert ecg_state({}) == "idle"
+
+
+def test_ecg_steady_only_when_every_node_is_healthy():
+    assert ecg_state(_payload(_node("a"), _node("b"))) == "steady"
+
+
+def test_ecg_weak_when_any_node_is_unknown():
+    assert ecg_state(_payload(_node("a"), _node("b", "unknown"))) == "weak"
+
+
+def test_ecg_weak_when_there_are_no_nodes():
+    assert ecg_state(_payload()) == "weak"
+
+
+def test_ecg_infected_when_any_known_finding():
+    payload = _payload(_node("a"), _node("b", "unknown"), _node("c", "vulnerable", finding_count=1))
+    assert ecg_state(payload) == "infected"
+
+
+def test_ecg_infected_for_unknown_node_with_findings():
+    assert ecg_state(_payload(_node("a", "unknown", finding_count=2))) == "infected"
+
+
+def test_ecg_arrhythmia_wins_over_everything():
+    payload = _payload(
+        _node("a", "vulnerable", finding_count=3),
+        _node("b", "unknown"),
+        _node("requests", "conflict"),
+        conflicts=[{"requirer": "requests", "required": "urllib3"}],
+    )
+    assert ecg_state(payload) == "arrhythmia"
+
+
+def test_ecg_arrhythmia_from_conflict_list_alone():
+    payload = _payload(_node("a"), conflicts=[{"requirer": "a", "required": "b"}])
+    assert ecg_state(payload) == "arrhythmia"

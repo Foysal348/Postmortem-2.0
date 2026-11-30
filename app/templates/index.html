@@ -3,14 +3,111 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ name }} - the autopsy table</title>
+  <title>{{ name }} &middot; the autopsy table</title>
+  <meta name="description" content="{{ tagline }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pirata+One&amp;family=Spectral:ital,wght@0,400;0,600;1,400&amp;display=swap">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script id="visual-language" type="application/json">{{ visual_language|tojson }}</script>
+  <script src="/static/js/app.js" defer></script>
 </head>
-<body>
-  <main id="slab">
-    <h1>{{ name }}</h1>
-    <p>{{ tagline }}</p>
-    <p>The autopsy table is still being carved. Until it is ready, the API answers at <a href="/api">/api</a>.</p>
-    <p>Analysis target: {{ target_environment }}</p>
+<body class="no-patient">
+  <a class="skip-link" href="#slab">Skip to the slab</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <h1>PostMortem 2.0</h1>
+      <p class="tagline">{{ tagline }}</p>
+    </div>
+
+    <figure class="monitor ecg-idle" id="monitor" aria-labelledby="ecg-label">
+      <svg class="ecg" viewBox="0 0 400 60" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <g class="ecg-scroll"><path id="ecg-trace" d="M0 30 L800 30"></path></g>
+      </svg>
+      <figcaption id="ecg-label" class="ecg-label">Waiting for a patient</figcaption>
+    </figure>
+
+    <div class="patient-card">
+      <p class="patient-name" id="patient-name">No patient on the slab</p>
+      <ul class="chips" id="status-chips" aria-label="Organs by status"></ul>
+      <p class="target">Analysed for {{ target_environment }}</p>
+    </div>
+  </header>
+
+  <main id="slab" class="slab" tabindex="-1">
+    <section id="landing" class="screen landing" aria-labelledby="landing-title">
+      <h2 id="landing-title" tabindex="-1">The slab is cold</h2>
+      <p class="lede">Nobody is on the table yet. Click <strong>Summon the demo patient</strong> to wheel in a legacy Flask app, or drop your own <code>requirements.txt</code> on the slab below.</p>
+      <div class="actions">
+        <button id="summon" class="btn btn-blood" type="button">Summon the demo patient</button>
+      </div>
+      <div id="dropzone" class="dropzone">
+        <p class="dropzone-title">Drop a <code>requirements.txt</code> here</p>
+        <p>or <button id="choose-file" class="btn btn-bone" type="button">Choose a file</button></p>
+        <input id="file-input" type="file" accept=".txt,text/plain" hidden>
+        <p class="hint">Up to 64 KB and 200 requirement lines. Use exact pins like <code>flask==0.12.2</code> (unpinned lines become Unknown); no URLs, paths or pip options. Uploads stay in server memory only and are never written to disk.</p>
+      </div>
+      <div id="landing-message" class="message" role="alert" hidden>
+        <p id="landing-message-text" class="message-title"></p>
+        <ul id="landing-error-list" class="error-list"></ul>
+        <p id="landing-message-next" class="next-step"></p>
+      </div>
+    </section>
+
+    <section id="loading" class="screen loading" aria-labelledby="loading-title" hidden>
+      <div class="candle" aria-hidden="true"><span class="halo"></span><span class="flame"></span><span class="wick"></span><span class="wax"></span></div>
+      <h2 id="loading-title" tabindex="-1">The autopsy is underway</h2>
+      <p id="loading-message" class="lede">Exhuming metadata from PyPI&hellip;</p>
+      <p class="elapsed"><span id="elapsed">0</span> s on the table. A cold cache or a sleeping server can take up to a minute, so keep this tab open.</p>
+      <div id="loading-failed" class="message" role="alert" hidden>
+        <p id="loading-error" class="message-title"></p>
+        <div class="actions">
+          <button id="retry" class="btn btn-blood" type="button">Try the autopsy again</button>
+          <button id="back-from-loading" class="btn btn-bone" type="button">Back to the cold slab</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="patient" class="screen patient-view" aria-labelledby="patient-title" hidden>
+      <h2 id="patient-title" tabindex="-1">The patient is on the slab</h2>
+      <p id="graph-label" class="graph-label"></p>
+      <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph, not drawn yet">
+        <p class="graph-placeholder">The organs are still being stitched into a map; that arrives in the next build. The counts and the heart monitor above are already real. Click <strong>Bring a different patient</strong> to start over.</p>
+      </div>
+      <p id="patient-summary" class="summary"></p>
+      <details id="refused" class="refused" hidden>
+        <summary id="refused-title"></summary>
+        <ul id="refused-list" class="error-list"></ul>
+      </details>
+      <div class="actions">
+        <button id="new-patient" class="btn btn-bone" type="button">Bring a different patient</button>
+      </div>
+    </section>
   </main>
+
+  <aside class="legend" aria-labelledby="legend-title">
+    <details id="legend-details" open>
+      <summary><h2 id="legend-title">Legend</h2></summary>
+      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Nothing is decoration only.</p>
+      {% for key, title in legend_sections %}
+      <h3>{{ title }}</h3>
+      <ul class="legend-list legend-{{ key }}">
+        {% for kind, entry in visual_language[key].items() %}
+        <li class="legend-item" data-kind="{{ key }}:{{ kind }}">
+          <span class="swatch swatch-{{ key }} {{ entry.classes|join(' ') }}" aria-hidden="true">{{ entry.glyph or '' }}</span>
+          <span class="legend-text"><strong>{{ entry.label }}.</strong> {{ entry.legend }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+    </details>
+  </aside>
+
+  <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>
+
+  <footer class="footer">
+    <p>Evidence from PyPI JSON, wheel METADATA and OSV. A declared graph, not a resolver result. <a href="/api">API index</a></p>
+  </footer>
 </body>
 </html>
