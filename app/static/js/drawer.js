@@ -389,7 +389,6 @@
 
   function applySurgery(result) {
     surgery = result;
-    PM.graph.applySurgery(result);
 
     var p = result.package;
     var impacted = Array.isArray(result.impacted) ? result.impacted : [];
@@ -423,6 +422,8 @@
     $("surgery-next").textContent = "Click " + quoted("Restore") + " to stitch " + p +
       " back in, or open another organ to examine it.";
     $("surgery-banner").hidden = false;
+    // The banner is an overlay on the graph: show it first so the graph fits below it.
+    PM.graph.applySurgery(result);
 
     closeDrawer(false);
     $("surgery-title").focus();
@@ -435,8 +436,8 @@
     if (!surgery) return;
     var p = surgery.package;
     surgery = null;
-    PM.graph.clearSurgery();
     $("surgery-banner").hidden = true;
+    PM.graph.clearSurgery();
     if (quiet === true) return;
     PM.announce(p + " is stitched back in. The patient is as it was; nothing changed on the server.");
     PM.graph.focusOrgan(p);

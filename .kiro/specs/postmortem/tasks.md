@@ -187,7 +187,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
 - [x] 11. Checkpoint — R6 force remove complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 12. Implement P0 API and frontend — main.py, templates, static
+- [x] 12. Implement P0 API and frontend — main.py, templates, static
   - [x] 12.1 Implement main.py P0 API routes and orchestration
     - `POST /api/patients`: accept multipart file or JSON text; call `validate_manifest`; create in-memory patient store; return patient_id, requirements, errors, rejected, summary
     - `GET /api/patients/{id}`: build declared graph (metadata + OSV), detect conflicts, serialize nodes/edges/conflicts/unknowns/vulnerabilities as JSON per the API design
@@ -196,7 +196,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - In-memory patient store maps `patient_id -> DeclaredGraph` for session life only (no persistence)
     - _Requirements: R1.1–R1.6 (via validate), R2.1–R2.11 (via metadata), R3.1–R3.3, R4.1–R4.2, R5.1–R5.6, R6.1–R6.3_
 
-  - [ ] 12.2 Implement Cytoscape.js graph rendering with data-driven visual classes and evidence drawer
+  - [x] 12.2 Implement Cytoscape.js graph rendering with data-driven visual classes and evidence drawer
     - Server-rendered HTML (Jinja2) with Cytoscape.js graph; no SPA framework
     - R9.1: map node status to CSS classes per the Visual Language table — `node-healthy` (calm pale organ), `node-conflict` (red artery), `node-vuln` (green infection glow, pulse speed from severity; unknown severity = grey, never "critical"), `node-unknown` (fog/mist, label "Unknown: no evidence")
     - R9.1: map edge types — `edge-conflict` (torn red artery), `edge-unknown` (dotted amber); overall state as heartbeat monitor
@@ -204,12 +204,12 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Every CSS class derived from data fields; no visual state hard-coded
     - _Requirements: R9.1, R4.2, R5.4_
 
-  - [~] 12.3 Implement keyboard-only navigation, prefers-reduced-motion, and contrast
+  - [x] 12.3 Implement keyboard-only navigation, prefers-reduced-motion, and contrast
     - R9.3: graph container is focusable; Tab moves between nodes in document order; Enter/Space activates drawer; Escape closes; upload form, force-remove control, and drawer reachable without pointer; skip-to-graph link and visible focus rings
     - R9.2: `prefers-reduced-motion` media query disables pulse/heartbeat animations, replacing with static states that preserve information (severity via static glow color + text label; overall state via static icon); all text contrast ≥ 4.5:1 against charcoal background; status never conveyed by color alone (paired with text label/icon)
     - _Requirements: R9.2, R9.3_
 
-  - [ ]* 12.4 Write end-to-end integration test with sample patient
+  - [x]* 12.4 Write end-to-end integration test with sample patient
     - Test `samples/legacy_flask_requests.txt` end-to-end: upload → validate → build graph → assert known conflict detected (`requests==2.19.0` requires `urllib3<1.24` vs pinned `urllib3==1.24.1`)
     - Assert graph + evidence render with correct status classes
     - _Requirements: R1.1–R1.6, R2.1–R2.4, R3.1–R3.3, R4.1–R4.2, R9.1_

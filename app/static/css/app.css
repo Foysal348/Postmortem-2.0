@@ -10,7 +10,7 @@
   --slab-edge: #322c36;
   --bone: #ece4d4;
   --bone-dim: #c2b7a5;
-  --blood: #ff7a7a;
+  --blood: #ff8a8a;
   --blood-deep: #7d1622;
   --blood-glow: rgba(255, 70, 70, 0.45);
   --ichor: #9be37a;
@@ -437,23 +437,40 @@ strong { font-weight: 600; }
   80% { transform: translateX(3px); }
 }
 
-/* ---------- what-if banner ---------- */
+/* ---------- what-if banner: a compact strip laid over the top of the graph ---------- */
 
+.graph-frame { position: relative; }
 .surgery-banner {
-  margin: 0 0 0.75rem;
-  padding: 0.8rem 1rem 0.9rem;
+  position: absolute;
+  top: 8px; left: 8px; right: 8px;
+  z-index: 5;
+  max-height: 42%;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.75rem;
+  align-items: start;
+  padding: 0.45rem 0.75rem 0.5rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
   border: 2px dashed var(--blood);
   border-radius: 10px;
-  background: rgba(125, 22, 34, 0.24);
+  background: rgba(30, 10, 14, 0.94);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
   text-align: left;
 }
-.surgery-banner p { margin: 0.25rem 0; }
-.surgery-title { font-family: var(--font-display); font-size: 1.5rem; color: var(--blood); }
-.surgery-list { margin: 0.25rem 0 0.4rem; padding-left: 1.3rem; font-family: var(--font-mono); font-size: 0.92rem; overflow-wrap: anywhere; }
+.surgery-banner > * { grid-column: 1; margin: 0.1rem 0; }
+.surgery-banner > #surgery-restore { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.surgery-title { font-family: var(--font-display); font-size: 1.2rem; color: var(--blood); }
+.surgery-list {
+  display: flex; flex-wrap: wrap; gap: 0.1rem 1rem;
+  list-style: none; padding: 0;
+  font-family: var(--font-mono); font-size: 0.85rem; overflow-wrap: anywhere;
+}
+.surgery-list li::before { content: "\2716 "; color: var(--blood); }
 .surgery-list:empty { display: none; }
 .surgery-incomplete { color: var(--amber); }
-.surgery-banner .btn { margin-top: 0.4rem; }
-
+.surgery-banner .next-step { font-size: 0.85rem; }
 /* ---------- evidence drawer ---------- */
 
 .drawer {

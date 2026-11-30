@@ -12,12 +12,14 @@
   <script id="visual-language" type="application/json">{{ visual_language|tojson }}</script>
   <script src="/static/vendor/cytoscape.min.js" defer></script>
   <script src="/static/js/visual.js" defer></script>
+  <script src="/static/js/layout.js" defer></script>
   <script src="/static/js/app.js" defer></script>
   <script src="/static/js/graph.js" defer></script>
   <script src="/static/js/drawer.js" defer></script>
 </head>
 <body class="no-patient">
   <a class="skip-link" href="#slab">Skip to the slab</a>
+  <a class="skip-link" href="#organ-list-title">Skip to the organ list</a>
 
   <header class="topbar">
     <div class="brand">
@@ -78,26 +80,28 @@
       <p id="graph-label" class="graph-label"></p>
       <div class="autopsy-layout">
         <div class="graph-wrap">
-          <div id="surgery-banner" class="surgery-banner" hidden>
-            <p id="surgery-title" class="surgery-title" tabindex="-1">Hypothetical removal - not a resolver run</p>
-            <p id="surgery-text"></p>
-            <ul id="surgery-impacted" class="surgery-list"></ul>
-            <p id="surgery-extra" hidden></p>
-            <p id="surgery-incomplete" class="surgery-incomplete" hidden></p>
-            <p id="surgery-next" class="next-step"></p>
-            <button id="surgery-restore" class="btn btn-bone" type="button">Restore</button>
-          </div>
           <div class="graph-toolbar">
             <button id="zoom-in" class="btn btn-bone btn-small" type="button">Zoom in</button>
             <button id="zoom-out" class="btn btn-bone btn-small" type="button">Zoom out</button>
             <button id="zoom-fit" class="btn btn-bone btn-small" type="button">Fit to screen</button>
           </div>
-          <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph"></div>
+          <div class="graph-frame">
+            <div id="surgery-banner" class="surgery-banner" hidden>
+              <p id="surgery-title" class="surgery-title" tabindex="-1">Hypothetical removal - not a resolver run</p>
+              <button id="surgery-restore" class="btn btn-bone btn-small" type="button">Restore</button>
+              <p id="surgery-text"></p>
+              <ul id="surgery-impacted" class="surgery-list"></ul>
+              <p id="surgery-extra" hidden></p>
+              <p id="surgery-incomplete" class="surgery-incomplete" hidden></p>
+              <p id="surgery-next" class="next-step"></p>
+            </div>
+            <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph"></div>
+          </div>
           <p class="graph-hint">Click an organ to open its evidence drawer. Drag to pan, scroll or pinch to zoom. On a keyboard, use the organ list.</p>
         </div>
         <nav class="organ-panel" aria-labelledby="organ-list-title">
-          <h3 id="organ-list-title">Organ list <span id="organ-count" class="organ-count"></span></h3>
-          <p class="organ-list-hint">Press Enter on a package (or click it) to light it up on the slab and open its evidence drawer. Esc closes the drawer.</p>
+          <h3 id="organ-list-title" tabindex="-1">Organ list <span id="organ-count" class="organ-count"></span></h3>
+          <p class="organ-list-hint">Tab or the arrow keys move between packages. Press Enter (or click) to light one up on the slab and open its evidence drawer; Esc closes the drawer.</p>
           <ul id="organ-list" class="organ-list"></ul>
         </nav>
       </div>

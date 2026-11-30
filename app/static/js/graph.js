@@ -1,5 +1,5 @@
 /*
- * PostMortem 2.0 - the organ map (task 12.2 parts 2a and 2b). Vanilla JS + vendored Cytoscape.js.
+ * PostMortem 2.0 - the organ map (task 12.2). Vanilla JS + vendored Cytoscape.js.
  *
  * Listens for "postmortem:patient-loaded" (app.js) and draws the GET
  * /api/patients/{id} payload as a Cytoscape graph plus an accessible organ list.
@@ -7,9 +7,12 @@
  * app/visual.py) and the VISUAL_LANGUAGE table; this file only says how each class
  * looks. Text goes in with textContent only; Cytoscape draws labels on a canvas.
  *
- * Readability: organs are 88 model units wide, and labels are rescaled on every zoom
- * so they never render smaller than 13 px (edges 12 px) unless the user zooms far out.
- * The layout fills the whole canvas and is fitted to the screen on load.
+ * Layout and fit come from window.PostMortemLayout (static/js/layout.js), a pure
+ * module tested under Node: requirers above what they require, wide layers wrapped
+ * into rows, a free band between rows for vessel labels, label sizes chosen so they
+ * render at least 13 px (vessels 12 px) at fit, and a fit that keeps every organ,
+ * halo and label inside the canvas. When the what-if banner is showing, the fit
+ * leaves room under it so nothing hides behind the banner.
  *
  * Motion encodes data: breathing period per node kind comes from the table
  * (breath_ms), Unknown organs drift in fog, conflict edges pulse, and after a force
@@ -20,31 +23,29 @@
  * Clicking an organ, or activating its button in the organ list, dispatches
  *   "postmortem:organ-open"  detail = {id, opener}
  * which drawer.js answers by opening the evidence drawer. drawer.js drives the
- * what-if view through window.PostMortem.graph (applySurgery, clearSurgery, focusOrgan).
+ * what-if view through window.PostMortem.graph (applySurgery, clearSurgery, fit,
+ * focusOrgan).
  */
 (function () {
   "use strict";
 
   var V = window.PostMortemVisual;
+  var L = window.PostMortemLayout;
   var PM = window.PostMortem;
   var VL = PM.visualLanguage;
 
   var KIND_ORDER = ["conflict", "vulnerable", "vulnerable-unknown-severity", "unknown", "healthy"];
   var NODE_SIZE = 88;
-  var NODE_FONT = 17;               // model units at zoom 1
-  var EDGE_FONT = 14;
-  var MIN_NODE_LABEL_PX = 13;       // rendered size floor for organ labels...
-  var MIN_EDGE_LABEL_PX = 12;       // ...and vessel labels
-  var MAX_LABEL_SCALE = 2.6;        // past this zoom-out, labels shrink with the graph again
+  var NODE_FONT = 17;               // base label sizes in model units; layout.js raises them
+  var EDGE_FONT = 14;               // so they render >= 13 px / 12 px at fit
   var BREATH_DEPTH = 0.05;          // +-5 % size: a gentle breath, not a bounce
   var FOG_PERIOD_MS = 7000;
   var ARTERY_PERIOD_MS = 700;
   var FRAME_MS = 66;                // ~15 fps is plenty for slow motion
-  var BREADTHFIRST_MAX_NODES = 30;  // beyond this a force layout stays more readable
-  var MAX_FIT_ZOOM = 1.25;          // small patients should not fill the slab with giant organs
-  var FIT_PADDING = 28;
   var SHAKE_MS = 1100;
   var SHAKE_PX = 10;
+  var DIM_TEXT_OPACITY = 0.8;      // dimmed labels stay above 4.5:1 (tests/unit/test_accessibility.py)
+  var BANNER_GAP = 8;
   var HIGHLIGHT = "is-highlighted"; // hover/focus from the organ list (not a data class)
 
   var SURGERY_CLASSES = Object.keys(VL.surgery).reduce(function (all, kind) {
@@ -54,23 +55,25 @@
 
   var cy = null;
   var current = null;
+  var plan = null;
   var buttons = Object.create(null);
   var notes = Object.create(null);
+  var order = [];
   var breathing = null;
   var fogged = null;
   var arteries = null;
   var raf = null;
   var lastFrame = 0;
-  var labelRaf = null;
   var shakeRaf = null;
   var shakeOrigin = null;
+  var measureCtx = null;
+  var fontFamily = "Georgia, serif";
 
   function $(id) { return document.getElementById(id); }
   function cssVar(name, fallback) {
     var value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     return value || fallback;
   }
-  function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
   function phaseOf(id) {
     var h = 0;
     for (var i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) % 100003;
@@ -128,6 +131,7 @@
         data: {
           id: id,
           label: nodeLabel(n, vulns),
+          labelMax: 600,
           breath: VL.nodes[kind].breath_ms || 0,
           fog: kind === "unknown" && V.nodeMarker(n, vulns) === null,
           phase: phaseOf(id)
@@ -147,8 +151,10 @@
           target: e.target,
           pulse: kind === "conflict",
           label: kind === "conflict"
-            ? "torn: needs " + (e.specifier || "?") + (target.version ? " \u00b7 pinned " + target.version : "")
+            ? "torn: needs " + (e.specifier || "?") + (target.version ? "\npinned " + target.version : "")
             : "",
+          lmx: 0,
+          lmy: 0,
           text: edgeText(e, byId)
         },
         classes: V.edgeClasses(VL, e, byId).join(" ")
@@ -164,22 +170,22 @@
       bg: cssVar("--bg", "#0f0d10"),
       bone: cssVar("--bone", "#ece4d4"),
       boneDim: cssVar("--bone-dim", "#c2b7a5"),
-      blood: cssVar("--blood", "#ff7a7a"),
+      blood: cssVar("--blood", "#ff8a8a"),
       ichor: cssVar("--ichor", "#9be37a"),
       amber: cssVar("--amber", "#ffc05c"),
       ash: cssVar("--ash", "#bcb7b0"),
       fog: cssVar("--fog", "#a3acb6"),
-      focus: cssVar("--focus", "#ffd98a"),
-      font: cssVar("--font-body", "Georgia, serif")
+      focus: cssVar("--focus", "#ffd98a")
     };
     return [
       { selector: "node", style: {
         width: NODE_SIZE, height: NODE_SIZE, shape: "ellipse",
         "background-color": "#3a343d", "border-width": 3, "border-color": c.boneDim,
-        label: "data(label)", color: c.bone, "font-family": c.font, "font-size": NODE_FONT,
-        "font-weight": 600, "text-wrap": "wrap", "text-max-width": 220,
-        "text-valign": "bottom", "text-halign": "center", "text-margin-y": 10,
+        label: "data(label)", color: c.bone, "font-family": fontFamily, "font-size": NODE_FONT,
+        "font-weight": 600, "text-wrap": "wrap", "text-max-width": "data(labelMax)",
+        "text-valign": "bottom", "text-halign": "center", "text-margin-y": 12,
         "text-outline-color": c.bg, "text-outline-width": 4, "line-height": 1.25,
+        "text-events": "no",
         "underlay-shape": "ellipse", "underlay-color": c.bone, "underlay-opacity": 0, "underlay-padding": 0
       } },
       { selector: ".node-healthy", style: {
@@ -210,9 +216,13 @@
         width: 2.4, "curve-style": "bezier",
         "line-color": c.boneDim, "line-opacity": 0.6,
         "target-arrow-shape": "triangle", "target-arrow-color": c.boneDim, "arrow-scale": 1.3,
-        "font-family": c.font, "font-size": EDGE_FONT, "font-weight": 600, color: c.blood,
-        "text-background-color": c.bg, "text-background-opacity": 0.9,
-        "text-background-padding": 4, "text-background-shape": "round-rectangle"
+        "font-family": fontFamily, "font-size": EDGE_FONT, "font-weight": 600, color: c.blood,
+        "text-wrap": "wrap", "text-max-width": 1000, "line-height": 1.25,
+        "text-margin-x": "data(lmx)", "text-margin-y": "data(lmy)",
+        "text-background-color": c.bg, "text-background-opacity": 0.92,
+        "text-background-padding": 4, "text-background-shape": "round-rectangle",
+        "text-border-color": c.blood, "text-border-width": 1, "text-border-opacity": 0.6,
+        "text-events": "no"
       } },
       { selector: ".edge-conflict", style: {
         width: 6, "line-color": c.blood, "line-opacity": 1,
@@ -223,14 +233,22 @@
         width: 3, "line-color": c.amber, "line-opacity": 0.9,
         "line-style": "dotted", "target-arrow-color": c.amber
       } },
-      // force remove (what-if): classes come from VISUAL_LANGUAGE["surgery"]
-      { selector: "node" + sel("surgery", "bystander"), style: { opacity: 0.3 } },
-      { selector: "edge" + sel("surgery", "bystander"), style: { opacity: 0.15 } },
-      { selector: "node" + sel("surgery", "removed"), style: {
-        opacity: 0.45, "border-style": "dashed", "border-color": c.boneDim,
-        "background-opacity": 0.12, "underlay-opacity": 0, color: c.boneDim
+      // force remove (what-if): classes come from VISUAL_LANGUAGE["surgery"]. Dimming
+      // lowers fills and lines but keeps labels readable (text-opacity, not opacity).
+      { selector: "node" + sel("surgery", "bystander"), style: {
+        "background-opacity": 0.22, "border-opacity": 0.35, "underlay-opacity": 0,
+        "text-opacity": DIM_TEXT_OPACITY
       } },
-      { selector: "edge" + sel("surgery", "removed"), style: { opacity: 0.3, "line-style": "dashed" } },
+      { selector: "edge" + sel("surgery", "bystander"), style: {
+        "line-opacity": 0.18, "target-arrow-color": "#4a4448", "text-opacity": DIM_TEXT_OPACITY
+      } },
+      { selector: "node" + sel("surgery", "removed"), style: {
+        "border-style": "dashed", "border-color": c.boneDim, "border-opacity": 0.8,
+        "background-opacity": 0.1, "underlay-opacity": 0, color: c.boneDim
+      } },
+      { selector: "edge" + sel("surgery", "removed"), style: {
+        "line-opacity": 0.3, "line-style": "dashed", "target-arrow-color": "#4a4448"
+      } },
       { selector: "node" + sel("surgery", "impacted"), style: {
         "border-color": c.blood, "border-width": 9,
         "underlay-color": c.blood, "underlay-opacity": 0.5, "underlay-padding": 22, "z-index": 20
@@ -255,62 +273,48 @@
     ];
   }
 
-  // ---------- labels stay readable at any fit ----------
+  // ---------- layout and fit (geometry from layout.js) ----------
 
-  function scaleLabels() {
-    labelRaf = null;
+  function measure(text, px) {
+    if (measureCtx === null) measureCtx = document.createElement("canvas").getContext("2d");
+    measureCtx.font = "600 " + px + "px " + fontFamily;
+    return measureCtx.measureText(text).width;
+  }
+
+  function bannerInset() {
+    var banner = $("surgery-banner");
+    return banner && !banner.hidden ? banner.offsetHeight + BANNER_GAP : 0;
+  }
+
+  function relayout() {
     if (!cy) return;
-    var z = cy.zoom();
-    var nodeFont = clamp(MIN_NODE_LABEL_PX / z, NODE_FONT, NODE_FONT * MAX_LABEL_SCALE);
-    var edgeFont = clamp(MIN_EDGE_LABEL_PX / z, EDGE_FONT, EDGE_FONT * MAX_LABEL_SCALE);
-    cy.batch(function () {
-      cy.nodes().style({
-        "font-size": nodeFont,
-        "text-max-width": Math.round(nodeFont * 13),
-        "text-margin-y": Math.round(nodeFont * 0.6)
-      });
-      cy.edges().style({ "font-size": edgeFont });
+    stopShake();
+    cy.resize();
+    var nodes = cy.nodes().map(function (n) { return { id: n.id(), lines: n.data("label").split("\n") }; });
+    var edges = cy.edges().map(function (e) {
+      var label = e.data("label");
+      return { id: e.id(), source: e.data("source"), target: e.data("target"), label: label ? label.split("\n") : null };
     });
-  }
-
-  function queueScaleLabels() {
-    if (labelRaf === null) labelRaf = window.requestAnimationFrame(scaleLabels);
-  }
-
-  // ---------- layout, zoom, pan ----------
-
-  function layoutOptions(first) {
-    var box = { x1: 0, y1: 0, w: Math.max(cy.width(), 320), h: Math.max(cy.height(), 320) };
-    var roots = cy.nodes().roots();
-    var tree = cy.nodes().length <= BREADTHFIRST_MAX_NODES && roots.nonempty() && cy.edges().nonempty();
-    if (tree) {
-      return { name: "breadthfirst", directed: true, roots: roots, boundingBox: box, spacingFactor: 1.05,
-               avoidOverlap: true, nodeDimensionsIncludeLabels: true, animate: false, fit: false };
-    }
-    return { name: "cose", randomize: first, animate: false, boundingBox: box, nodeDimensionsIncludeLabels: true,
-             idealEdgeLength: function () { return 170; }, nodeRepulsion: function () { return 60000; },
-             gravity: 0.6, fit: false };
-  }
-
-  // Two passes: the first fit decides how big labels must be, the second lays out
-  // with those label sizes so they do not overlap.
-  function runLayout() {
-    cy.resize();
-    cy.layout(layoutOptions(true)).run();
-    fitToScreen();
-    cy.layout(layoutOptions(false)).run();
-    fitToScreen();
-  }
-
-  function fitToScreen() {
-    if (!cy) return;
-    cy.resize();
-    cy.fit(cy.elements(), FIT_PADDING);
-    if (cy.zoom() > MAX_FIT_ZOOM) {
-      cy.zoom(MAX_FIT_ZOOM);
-      cy.center();
-    }
-    scaleLabels();
+    plan = L.plan({
+      nodes: nodes,
+      edges: edges,
+      measure: measure,
+      viewport: { width: cy.width(), height: cy.height(), topInset: bannerInset() },
+      options: { nodeSize: NODE_SIZE, baseNodeFont: NODE_FONT, baseEdgeFont: EDGE_FONT }
+    });
+    cy.batch(function () {
+      cy.nodes().forEach(function (n) {
+        n.position(plan.positions[n.id()]);
+        n.data("labelMax", Math.ceil(plan.labelWidths[n.id()]) + 12);
+        n.style({ "font-size": plan.nodeFont, "text-margin-y": plan.labelOffset });
+      });
+      cy.edges().forEach(function (e) {
+        var m = plan.edgeMargins[e.id()];
+        e.data({ lmx: m ? m.dx : 0, lmy: m ? m.dy : 0 });
+        e.style({ "font-size": plan.edgeFont });
+      });
+    });
+    cy.viewport({ zoom: plan.view.zoom, pan: plan.view.pan });
   }
 
   function zoomBy(factor) {
@@ -321,7 +325,8 @@
   function bringIntoView(node) {
     var p = node.renderedPosition();
     var margin = 60;
-    if (p.x > margin && p.y > margin && p.x < cy.width() - margin && p.y < cy.height() - margin) return;
+    var top = bannerInset() + margin;
+    if (p.x > margin && p.y > top && p.x < cy.width() - margin && p.y < cy.height() - margin) return;
     if (PM.reducedMotion()) cy.center(node);
     else cy.animate({ center: { eles: node } }, { duration: 350 });
   }
@@ -333,12 +338,12 @@
     list.replaceChildren();
     buttons = Object.create(null);
     notes = Object.create(null);
-    var ids = Object.keys(byId).sort(function (a, b) {
+    order = Object.keys(byId).sort(function (a, b) {
       var ka = KIND_ORDER.indexOf(V.nodeKind(byId[a], vulns));
       var kb = KIND_ORDER.indexOf(V.nodeKind(byId[b], vulns));
       return ka - kb || (a < b ? -1 : a > b ? 1 : 0);
     });
-    ids.forEach(function (id) {
+    order.forEach(function (id) {
       var n = byId[id];
       var kind = V.nodeKind(n, vulns);
       var marker = V.nodeMarker(n, vulns);
@@ -349,6 +354,7 @@
       button.setAttribute("data-kind", kind);
       if (marker !== null) button.setAttribute("data-marker", marker);
       button.setAttribute("aria-pressed", "false");
+      button.dataset.organ = id;
 
       var glyph = document.createElement("span");
       glyph.className = "organ-glyph";
@@ -380,7 +386,22 @@
       buttons[id] = button;
       notes[id] = note;
     });
-    $("organ-count").textContent = "(" + ids.length + ")";
+    $("organ-count").textContent = "(" + order.length + ")";
+  }
+
+  // Arrow keys, Home and End move between organ buttons (Tab still works too).
+  function onListKey(e) {
+    var keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+    var b = e.target && e.target.closest ? e.target.closest("button.organ") : null;
+    var at = b ? order.indexOf(b.dataset.organ) : -1;
+    if (at === -1 || order.length === 0) return;
+    var next = null;
+    if (Object.prototype.hasOwnProperty.call(keys, e.key)) next = Math.min(order.length - 1, Math.max(0, at + keys[e.key]));
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = order.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    buttons[order[next]].focus();
   }
 
   function syncList(selectedId, scroll) {
@@ -498,7 +519,7 @@
 
   // ---------- force remove (what-if) ----------
 
-  function clearSurgery() {
+  function clearMarks() {
     stopShake();
     if (cy) cy.elements().removeClass(SURGERY_CLASSES);
     Object.keys(buttons).forEach(function (id) {
@@ -508,8 +529,9 @@
     });
   }
 
+  // Call after the banner is visible, so the fit leaves room under it.
   function applySurgery(result) {
-    clearSurgery();
+    clearMarks();
     if (!current || !result || typeof result.package !== "string") return;
     if (cy) {
       cy.batch(function () {
@@ -522,6 +544,7 @@
         });
         cy.getElementById(result.package).removeStyle("width height");
       });
+      relayout();
       shake(cy.nodes().filter(function (n) { return V.surgeryNodeKind(n.id(), result) === "impacted"; }));
     }
     Object.keys(buttons).forEach(function (id) {
@@ -532,21 +555,27 @@
     });
   }
 
+  // Call after the banner is hidden.
+  function clearSurgery() {
+    clearMarks();
+    relayout();
+  }
+
   // ---------- lifecycle ----------
 
   function destroy() {
     stopShake();
     stopMotion();
-    if (labelRaf !== null) window.cancelAnimationFrame(labelRaf);
-    labelRaf = null;
     if (cy) cy.destroy();
     cy = null;
     current = null;
+    plan = null;
     breathing = fogged = arteries = null;
     $("organ-list").replaceChildren();
     $("organ-count").textContent = "";
     buttons = Object.create(null);
     notes = Object.create(null);
+    order = [];
   }
 
   function draw(detail) {
@@ -563,7 +592,7 @@
     container.setAttribute("aria-label", "Dependency graph of " + plural(nodeCount, "organ", "organs") +
       " and " + plural(edgeCount, "vessel", "vessels") + ". Use the organ list to explore it by keyboard.");
 
-    if (typeof window.cytoscape !== "function") {
+    if (typeof window.cytoscape !== "function" || !L) {
       var note = document.createElement("p");
       note.className = "graph-fallback";
       note.textContent = "The graph library did not load, so the slab cannot draw the organs. " +
@@ -571,13 +600,14 @@
       container.replaceChildren(note);
       return;
     }
+    fontFamily = cssVar("--font-body", "Georgia, serif");
     container.replaceChildren();
     cy = window.cytoscape({
       container: container,
       elements: elementsFor(payload, byId),
       style: stylesheet(),
       layout: { name: "preset" },
-      minZoom: 0.1,
+      minZoom: 0.08,
       maxZoom: 3,
       boxSelectionEnabled: false,
       selectionType: "single"
@@ -599,11 +629,11 @@
     cy.on("tap", function (evt) { if (evt.target === cy) cy.elements().unselect(); });
     cy.on("mouseover", "node", function (evt) { evt.target.addClass(HIGHLIGHT); });
     cy.on("mouseout", "node", function (evt) { evt.target.removeClass(HIGHLIGHT); });
-    cy.on("zoom", queueScaleLabels);
 
-    runLayout();
+    relayout();
     startMotion();
-    window.requestAnimationFrame(fitToScreen);
+    // The patient screen may still be settling (fonts, scrollbars): fit once more.
+    window.requestAnimationFrame(relayout);
   }
 
   // ---------- wiring ----------
@@ -612,7 +642,7 @@
   window.addEventListener("resize", function () {
     if (!cy) return;
     window.clearTimeout(resizeTimer);
-    resizeTimer = window.setTimeout(fitToScreen, 150);
+    resizeTimer = window.setTimeout(relayout, 150);
   });
 
   var motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -625,7 +655,8 @@
 
   $("zoom-in").addEventListener("click", function () { zoomBy(1.25); });
   $("zoom-out").addEventListener("click", function () { zoomBy(0.8); });
-  $("zoom-fit").addEventListener("click", fitToScreen);
+  $("zoom-fit").addEventListener("click", relayout);
+  $("organ-list").addEventListener("keydown", onListKey);
 
   document.addEventListener("postmortem:patient-loaded", function (evt) {
     var ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
@@ -636,7 +667,7 @@
   PM.graph = {
     applySurgery: applySurgery,
     clearSurgery: clearSurgery,
-    fit: fitToScreen,
+    fit: relayout,
     focusOrgan: function (id) {
       if (buttons[id]) buttons[id].focus();
     }

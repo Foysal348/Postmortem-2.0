@@ -19,7 +19,8 @@ APP_JS = STATIC / "js" / "app.js"
 GRAPH_JS = STATIC / "js" / "graph.js"
 VISUAL_JS = STATIC / "js" / "visual.js"
 DRAWER_JS = STATIC / "js" / "drawer.js"
-OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS, DRAWER_JS)
+LAYOUT_JS = STATIC / "js" / "layout.js"
+OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS, DRAWER_JS, LAYOUT_JS)
 FORBIDDEN = ("dead", "exploitable", "will run")
 TABLE_CLASSES = sorted({c for section in VISUAL_LANGUAGE.values() for e in section.values() for c in e["classes"]})
 
@@ -75,6 +76,7 @@ async def test_scripts_load_in_dependency_order(page):
     assert scripts == [
         "/static/vendor/cytoscape.min.js",
         "/static/js/visual.js",
+        "/static/js/layout.js",
         "/static/js/app.js",
         "/static/js/graph.js",
         "/static/js/drawer.js",
@@ -113,6 +115,7 @@ async def test_legend_lists_every_entry_with_its_classes(page):
         ("/static/js/visual.js", "javascript"),
         ("/static/js/graph.js", "javascript"),
         ("/static/js/drawer.js", "javascript"),
+        ("/static/js/layout.js", "javascript"),
         ("/static/vendor/cytoscape.min.js", "javascript"),
         ("/static/vendor/cytoscape.LICENSE", ""),
     ],
@@ -221,8 +224,30 @@ def test_shake_is_skipped_under_reduced_motion():
     assert "PM.reducedMotion()" in shake
 
 
-def test_organs_are_large_and_labels_have_a_readable_floor():
+def test_organs_are_large_and_layout_comes_from_layout_js():
     source = GRAPH_JS.read_text(encoding="utf-8")
     assert "var NODE_SIZE = 88;" in source
-    assert "var MIN_NODE_LABEL_PX = 13;" in source
-    assert 'cy.on("zoom", queueScaleLabels)' in source
+    assert "L.plan(" in source
+    assert "cy.viewport({ zoom: plan.view.zoom, pan: plan.view.pan })" in source
+    layout = LAYOUT_JS.read_text(encoding="utf-8")
+    assert "minNodePx: 13," in layout and "minEdgePx: 12," in layout
+
+
+async def test_banner_is_an_overlay_inside_the_graph_frame(page):
+    frame = page[page.index('<div class="graph-frame">'):page.index('<p class="graph-hint">')]
+    assert frame.index('id="surgery-banner"') < frame.index('id="graph"')
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    assert ".graph-frame { position: relative; }" in css
+    rule = css[css.index(".surgery-banner {"):]
+    rule = rule[:rule.index("}")]
+    assert "position: absolute;" in rule and "max-height: 42%;" in rule
+
+
+def test_graph_fits_below_the_banner():
+    source = GRAPH_JS.read_text(encoding="utf-8")
+    assert "topInset: bannerInset()" in source
+    drawer = DRAWER_JS.read_text(encoding="utf-8")
+    shown = drawer.index('("surgery-banner").hidden = false;')
+    assert shown < drawer.index("PM.graph.applySurgery(result);")
+    hidden = drawer.index('("surgery-banner").hidden = true;')
+    assert hidden < drawer.index("PM.graph.clearSurgery();")
