@@ -296,18 +296,22 @@ class Advisory(BaseModel):
         default_factory=list,
         description="Alias IDs for the same vulnerability (CVE, GHSA, PYSEC identifiers)",
     )
-    modified_at: datetime = Field(
-        ..., description="Timestamp of the last modification to this record"
+    modified_at: Optional[datetime] = Field(
+        default=None,
+        description="Timestamp of the last modification to this record (None if OSV did not report a parseable one)",
     )
     severity_label: str = Field(
         ...,
         description="Severity label derived from database_specific.severity or CVSS score (LOW, MODERATE, HIGH, CRITICAL, or 'severity unknown')",
     )
-    severity_source: str = Field(
+    severity_source: Literal["database_specific.severity", "cvss", "none"] = Field(
         ...,
         description="Which field provided the severity: 'database_specific.severity', 'cvss', or 'none'",
     )
     url: str = Field(..., description="URL to the full advisory record on the OSV site")
+    evidence: Evidence = Field(
+        ..., description="Evidence for this record (source 'osv', the detail API URL, fetch time)"
+    )
 
 
 class Finding(BaseModel):
@@ -333,9 +337,104 @@ class Finding(BaseModel):
         ...,
         description="Severity label (from the dedup'd advisories)",
     )
-    severity_source: str = Field(
+    severity_source: Literal["database_specific.severity", "cvss", "none"] = Field(
         ...,
         description="Which field provided the severity (from the dedup'd advisories)",
+    )
+
+
+class PackageVulns(BaseModel):
+    """
+    OSV outcome for one (package, version) pair.
+
+    Either a successful lookup (unknown_reason is None; counts are set; an empty
+    result carries the "no OSV record does not mean safe" label, R5.4) or an
+    Unknown outcome (unknown_reason set, counts None) when OSV was unreachable,
+    timed out, or returned something unusable (R2.8, R2.10).
+
+    Satisfies R5.1-R5.6 and R2.8.
+    """
+
+    package_name: str = Field(..., description="Canonical package name that was queried")
+    version: str = Field(..., description="Exact version that was queried")
+    raw_count: Optional[int] = Field(
+        default=None, description="Number of OSV records returned (R5.2); None if Unknown"
+    )
+    dedup_count: Optional[int] = Field(
+        default=None, description="Number of findings after alias dedup (R5.2); None if Unknown"
+    )
+    advisories: list[Advisory] = Field(default_factory=list, description="Raw OSV records")
+    findings: list[Finding] = Field(default_factory=list, description="Deduplicated findings")
+    unknown_reason: Optional[str] = Field(
+        default=None, description="Why the vulnerability status is Unknown (R2.8), else None"
+    )
+    label: str = Field(..., description="Human-readable status label shown in the UI (R5.4)")
+    evidence: Evidence = Field(..., description="Evidence for the batch lookup itself")
+
+    @property
+    def is_unknown(self) -> bool:
+        """True when the OSV status could not be determined (R2.8)."""
+        return self.unknown_reason is not None
+
+
+class OSVResult(BaseModel):
+    """Result of query_vulnerabilities: one PackageVulns per (canonical_name, version)."""
+
+    per_package: dict[tuple[str, str], PackageVulns] = Field(default_factory=dict)
+
+
+class ImpactedDependent(BaseModel):
+    """
+    A package that declares the force-removed package P as a requirement (R6.1).
+
+    Carries the declared specifier and the evidence of that declaration so the UI can
+    show *why* the package is highlighted (evidence over assumptions).
+    """
+
+    package: str = Field(..., description="Canonical name of the dependent (has an edge to P)")
+    specifier: str = Field(
+        default="", description="Specifier the dependent declares for P (first applicable edge)"
+    )
+    evidence: Optional[Evidence] = Field(
+        default=None, description="Evidence of the edge dependent -> P (pypi-json, wheel-metadata, ...)"
+    )
+
+
+class ForceRemoveResult(BaseModel):
+    """
+    Blast radius of a hypothetical Force Remove of package P from the declared graph (R6).
+
+    This is NOT Remove Pin and NOT a resolver run: nothing is re-resolved and the
+    manifest is untouched. See app.graph.force_remove for the exact definitions.
+
+    Satisfies R6.1 (impacted), R6.2 (retained_shared / orphaned), R6.3 (incomplete,
+    unknown_involved).
+    """
+
+    package: str = Field(..., description="Canonical name of the force-removed package P")
+    impacted: list[ImpactedDependent] = Field(
+        default_factory=list, description="Exactly the nodes with a direct edge to P (R6.1)"
+    )
+    retained_shared: list[str] = Field(
+        default_factory=list,
+        description="P's dependencies still reachable from a remaining root after removing P (R6.2)",
+    )
+    orphaned: list[str] = Field(
+        default_factory=list,
+        description="P's dependencies no longer reachable from any remaining root: what may die",
+    )
+    remaining: list[str] = Field(
+        default_factory=list, description="Every node of the graph except P (only P is removed)"
+    )
+    incomplete: bool = Field(
+        default=False, description="True when Unknown nodes are involved, so the blast radius is partial (R6.3)"
+    )
+    unknown_involved: list[str] = Field(
+        default_factory=list, description="The Unknown nodes that make the impact incomplete (R6.3)"
+    )
+    label: str = Field(
+        default="Hypothetical removal from the declared graph - not a resolver run",
+        description="Honest label: this is a graph hypothesis, not proof of runtime behaviour",
     )
 
 

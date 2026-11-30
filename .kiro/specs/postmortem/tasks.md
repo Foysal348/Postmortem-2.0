@@ -133,11 +133,11 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - **Validates: Requirements 4.1**
     - Generator: random `(SpecifierSet, Version)` pairs
 
-- [~] 7. Checkpoint — Gate 1: R3/R4 declared graph and conflict detection complete
+- [x] 7. Checkpoint — Gate 1: R3/R4 declared graph and conflict detection complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 8. Implement R5 vulnerability discovery — osv.py
-  - [~] 8.1 Implement OSV batch query, per-id details, alias dedup, severity derivation, and "no OSV record ≠ safe" label
+- [x] 8. Implement R5 vulnerability discovery — osv.py
+  - [x] 8.1 Implement OSV batch query, per-id details, alias dedup, severity derivation, and "no OSV record ≠ safe" label
     - Implement `query_vulnerabilities(packages, cache) -> OSVResult`
     - R5.1: build `querybatch` request with ≤1000 queries per batch; follow pagination; fetch per-id detail via `GET /v1/vulns/{id}`
     - R5.2: alias deduplication via union-find over all IDs (record id + aliases); `raw_count` = total records, `dedup_count` = connected components; every raw id maps to exactly one finding
@@ -148,47 +148,47 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - R2.8: OSV unreachable/timeout → vulnerability status Unknown with reason; caught in adapter, no exception propagates
     - _Requirements: R5.1, R5.2, R5.3, R5.4, R5.5, R5.6, R2.8, R2.10_
 
-  - [ ]* 8.2 Write property test P8: OSV deduplication is sound and complete over aliases
+  - [x]* 8.2 Write property test P8: OSV deduplication is sound and complete over aliases
     - **Property 8: OSV dedup count ≤ raw count, and every raw id maps to exactly one deduplicated finding** — records sharing any alias id collapse into one finding; no id is dropped or appears in two findings
     - **Validates: Requirements 5.2**
     - Generator: random OSV record sets with overlapping alias ids
 
-  - [ ]* 8.3 Write property test P12: severity is derived only from documented fields with documented precedence
+  - [x]* 8.3 Write property test P12: severity is derived only from documented fields with documented precedence
     - **Property 12: Severity derived only from documented fields** — `database_specific.severity` if present, else CVSS, else `"severity unknown"` (never `"critical"`); severity_source is one of exactly `database_specific.severity`, `cvss`, or `none`
     - **Validates: Requirements 5.3, 5.5, 5.6**
     - Generator: random records with/without `database_specific.severity` and CVSS
 
-- [~] 9. Checkpoint — R5 vulnerability discovery complete
+- [x] 9. Checkpoint — R5 vulnerability discovery complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 10. Implement R6 force remove — graph.py
-  - [~] 10.1 Implement force remove: highlight dependents, retain shared deps, mark incomplete on Unknown
+- [x] 10. Implement R6 force remove — graph.py
+  - [x] 10.1 Implement force remove: highlight dependents, retain shared deps, mark incomplete on Unknown
     - Implement `force_remove(graph: DeclaredGraph, package: str) -> ForceRemoveResult`
     - R6.1: `impacted` = exactly the set of nodes with a direct edge to P (the dependents); highlight them
     - R6.2: remove only node P; retain every dependency still reachable from a remaining root (never orphan shared transitive deps)
     - R6.3: if any impacted dependent or node in P's subtree is Unknown → `incomplete = True` with list of unknown nodes
     - _Requirements: R6.1, R6.2, R6.3_
 
-  - [ ]* 10.2 Write property test P3: force remove of P affects only packages with an edge to P
+  - [x]* 10.2 Write property test P3: force remove of P affects only packages with an edge to P
     - **Property 3: Force Remove of P affects only packages with an edge to P** — impacted set is exactly the direct dependents of P; no other node's membership changes
     - **Validates: Requirements 6.1**
     - Generator: random `networkx` DiGraphs; pick random node P
 
-  - [ ]* 10.3 Write property test P4: removing one root never removes a dependency still required by another root
+  - [x]* 10.3 Write property test P4: removing one root never removes a dependency still required by another root
     - **Property 4: Removing one root never removes a dep still required by another root** — shared transitive dependencies are retained
     - **Validates: Requirements 6.2**
     - Generator: random graphs with shared transitive deps; remove a root
 
-  - [ ]* 10.4 Write property test P13: force-remove impact is marked incomplete when Unknown nodes are involved
+  - [x]* 10.4 Write property test P13: force-remove impact is marked incomplete when Unknown nodes are involved
     - **Property 13: Force-remove impact marked incomplete when Unknown nodes involved** — incomplete iff at least one impacted dependent or node in P's subtree is Unknown
     - **Validates: Requirements 6.3**
     - Generator: random graphs with Unknown nodes in impact set
 
-- [~] 11. Checkpoint — R6 force remove complete
+- [x] 11. Checkpoint — R6 force remove complete
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 12. Implement P0 API and frontend — main.py, templates, static
-  - [~] 12.1 Implement main.py P0 API routes and orchestration
+  - [x] 12.1 Implement main.py P0 API routes and orchestration
     - `POST /api/patients`: accept multipart file or JSON text; call `validate_manifest`; create in-memory patient store; return patient_id, requirements, errors, rejected, summary
     - `GET /api/patients/{id}`: build declared graph (metadata + OSV), detect conflicts, serialize nodes/edges/conflicts/unknowns/vulnerabilities as JSON per the API design
     - `POST /api/patients/{id}/force-remove`: call `force_remove`; return impacted, retained_shared, incomplete, unknown_involved

@@ -25,6 +25,7 @@ import httpx
 import networkx as nx
 from packaging.markers import InvalidMarker, Marker, UndefinedComparison, UndefinedEnvironmentName
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from app.cache import Cache
@@ -33,6 +34,8 @@ from app.models import (
     DependencyEdge,
     Evidence,
     EvidenceSource,
+    ForceRemoveResult,
+    ImpactedDependent,
     MetadataResult,
     NodeStatus,
     PackageNode,
@@ -264,6 +267,101 @@ def mark_conflicts(graph: DeclaredGraph, conflicts: list[Conflict]) -> None:
                 node = graph.node(name)
                 if node.status == NodeStatus.HEALTHY:
                     node.status = NodeStatus.CONFLICT
+
+
+class PackageNotInGraph(KeyError):
+    """Raised by force_remove when the requested package is not a node of the graph.
+
+    Subclasses KeyError so callers can catch either; the API maps it to HTTP 404.
+    """
+
+    def __init__(self, package: str) -> None:
+        super().__init__(package)
+        self.package = package
+
+    def __str__(self) -> str:
+        return f"package {self.package!r} is not in the declared graph"
+
+
+def _is_unknown(graph: nx.DiGraph, name: str) -> bool:
+    node = graph.nodes[name].get("node")
+    # A node without a PackageNode carries no evidence at all: treat it as Unknown.
+    return node is None or node.status == NodeStatus.UNKNOWN
+
+
+def _impacted_dependent(graph: nx.DiGraph, dependent: str, package: str) -> ImpactedDependent:
+    data = graph.edges[dependent, package]
+    edges = data.get("edges") or ([data["edge"]] if data.get("edge") is not None else [])
+    first: Optional[DependencyEdge] = edges[0] if edges else None
+    return ImpactedDependent(
+        package=dependent,
+        specifier=first.specifier if first else "",
+        evidence=first.evidence if first else None,
+    )
+
+
+def force_remove(graph: DeclaredGraph, package: str) -> ForceRemoveResult:
+    """
+    Hypothetical Force Remove of package P from the declared graph (R6.1-R6.3).
+
+    This answers "who declares P, and what may die if P is gone". It is not Remove
+    Pin and not a resolver run. The input graph is never mutated: removal happens on
+    a copy.
+
+    `package` is canonicalized with packaging.utils.canonicalize_name (PEP 503), so
+    "URLLIB3" and "urllib3" are the same. If the canonical name is not a node of the
+    graph, PackageNotInGraph (a KeyError subclass) is raised; the API maps it to 404.
+
+    Definitions (sets are over canonical node names; every list is sorted):
+    - impacted (R6.1): exactly the nodes X != P with a direct edge X -> P, i.e. the
+      packages that declare P as a requirement. Each carries the specifier and
+      evidence of its first X -> P edge. A self-loop P -> P does not make P impacted.
+    - remaining: every node except P. Only P is removed (R6.2); no other node is
+      deleted, whatever its reachability.
+    - reachable: the remaining roots (roots other than P) plus everything reachable
+      from them in the graph without P.
+    - subtree(P): P's descendants in the original graph (P excluded, even on a cycle).
+    - retained_shared (R6.2): subtree(P) & reachable. These dependencies are still
+      required by another root and are kept, never orphaned.
+    - orphaned: subtree(P) - reachable. No remaining root reaches them any more: they
+      are "what may die". They are reported, not removed.
+    - unknown_involved (R6.3): Unknown nodes among impacted | subtree(P) | {P}. P
+      itself counts: if P is Unknown its own dependencies are not known, so its
+      subtree, and therefore the blast radius, cannot be determined.
+    - incomplete (R6.3): True iff unknown_involved is non-empty.
+
+    Cycles and self-loops terminate: networkx traversals visit each node once.
+    """
+    name = canonicalize_name(package)
+    g = graph.graph
+    if name not in g:
+        raise PackageNotInGraph(name)
+
+    dependents = sorted(x for x in g.predecessors(name) if x != name)
+    impacted = [_impacted_dependent(g, x, name) for x in dependents]
+
+    subtree = set(nx.descendants(g, name))
+    subtree.discard(name)
+
+    without = g.copy()
+    without.remove_node(name)
+    remaining_roots = [r for r in dict.fromkeys(graph.roots) if r != name and r in without]
+    reachable: set[str] = set(remaining_roots)
+    for r in remaining_roots:
+        reachable |= nx.descendants(without, r)
+
+    involved = set(dependents) | subtree | {name}
+    unknown = sorted(n for n in involved if _is_unknown(g, n))
+
+    return ForceRemoveResult(
+        package=name,
+        impacted=impacted,
+        retained_shared=sorted(subtree & reachable),
+        orphaned=sorted(subtree - reachable),
+        remaining=sorted(without.nodes),
+        incomplete=bool(unknown),
+        unknown_involved=unknown,
+    )
 
 
 async def build_declared_graph_async(

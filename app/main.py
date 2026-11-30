@@ -1,0 +1,628 @@
+"""
+FastAPI routes and orchestration for PostMortem 2.0 (P0 API).
+
+Endpoints (P0 only; P1 /operations and report routes are not implemented here):
+- POST /api/patients                      upload a manifest (multipart "file" or JSON {"text"})
+- POST /api/patients/sample               create the demo patient from samples/legacy_flask_requests.txt
+- GET  /api/patients/{id}                 declared graph + conflicts + OSV, as JSON
+- POST /api/patients/{id}/force-remove    blast radius of a hypothetical removal (R6)
+
+Orchestration of GET /api/patients/{id} (built once per patient, then memoized):
+  metadata (R2) -> declared graph (R3) -> detect_conflicts + mark_conflicts (R4)
+  -> query_vulnerabilities for every node with a pinned version (R5) -> OSV status.
+
+How OSV outcomes map onto NodeStatus (applied after mark_conflicts):
+- UNKNOWN stays UNKNOWN. OSV never relabels a node with missing metadata (R2.11).
+  Its OSV data (if it has a pinned version, it is still queried) is exposed on the node.
+- CONFLICT stays CONFLICT. Precedence: CONFLICT > VULNERABLE, because a conflict
+  blocks any install. Neither fact is lost: the node also carries `vulnerable`,
+  `finding_count` and an `osv` block.
+- HEALTHY + at least one known OSV finding -> VULNERABLE.
+- HEALTHY + OSV check did not complete (unreachable, timeout, invalid response, or not
+  queried) -> UNKNOWN with unknown_reason "Vulnerability status unknown: <reason>".
+  A node is healthy only if its OSV check actually ran and returned no records
+  ("No known OSV records found - no OSV record does not mean safe", R5.4).
+  The node's `metadata` block still says its metadata was recovered. Side effect:
+  force-remove counts such a node as Unknown, so the impact may be marked incomplete.
+  That is deliberately conservative.
+
+Upload decisions:
+- The request body is read with a hard byte cap before parsing (64 KB manifest plus
+  envelope slack). Bodies over the cap get 413 without being fully read.
+- File-level rejection by the validator (R1.3: >64 KB or >200 lines) -> 400, no patient.
+- No acceptable requirement line at all (empty file, or every line rejected) -> 422,
+  no patient. Otherwise 200: the patient is created from the accepted lines and the
+  per-line errors are returned so the UI can name the offending lines (R1.2).
+- Uploaded content is never written to disk (multipart parts stay in memory because
+  the body is capped far below Starlette's spool threshold) and never logged.
+
+State: an in-memory, size-capped patient store on app.state (session life only, no
+persistence). One shared Cache and one shared httpx.AsyncClient live on app.state;
+tests inject their own through create_app(cache=..., http_client=...).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, AsyncIterator, Optional
+
+import httpx
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
+
+from app.cache import Cache, get_cache
+from app.graph import (
+    DeclaredGraph,
+    PackageNotInGraph,
+    build_declared_graph_async,
+    detect_conflicts,
+    force_remove,
+    mark_conflicts,
+)
+from app.models import (
+    Conflict,
+    NodeStatus,
+    OSVResult,
+    PackageNode,
+    PackageVulns,
+    ValidationResult,
+)
+from app.osv import query_vulnerabilities
+from app.validate import validate_manifest
+
+# --- limits and constants ---------------------------------------------------
+
+MAX_MANIFEST_BYTES = 64 * 1024  # R1.3; enforced exactly by validate_manifest
+# Hard caps on the raw request body, checked before the body is fully read.
+MAX_MULTIPART_BODY_BYTES = MAX_MANIFEST_BYTES + 16 * 1024  # boundary + headers slack
+MAX_JSON_BODY_BYTES = MAX_MANIFEST_BYTES * 6 + 1024  # worst-case JSON escaping (\uXXXX)
+MAX_PATIENTS = 200  # oldest patients are evicted beyond this (memory bound)
+
+SAMPLE_NAME = "legacy_flask_requests"
+SAMPLE_PATH = Path(__file__).resolve().parent.parent / "samples" / f"{SAMPLE_NAME}.txt"
+
+TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64"
+GRAPH_LABEL = (
+    "Declared graph from the manifest and package metadata, evaluated for one target "
+    "environment. Not a resolver result and not proof that the app runs."
+)
+CACHE_DB_ENV_VAR = "POSTMORTEM_CACHE_DB"
+HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)  # within the 60 s contract bound
+USER_AGENT = "PostMortem/0.1 (dependency surgery lab)"
+
+OSV_NOT_QUERIED_REASON = "OSV not queried: no pinned version"
+
+
+# --- patient store ------------------------------------------------------------
+
+
+@dataclass
+class Analysis:
+    """Memoized result of the GET pipeline for one patient."""
+
+    graph: DeclaredGraph
+    conflicts: list[Conflict]
+    osv: dict[str, Optional[PackageVulns]]  # node id -> OSV outcome (None = not queried)
+    metadata_status: dict[str, dict[str, Optional[str]]]  # node id -> status before OSV
+
+
+@dataclass
+class Patient:
+    id: str
+    validation: ValidationResult
+    analysis: Optional[Analysis] = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+class PatientStore:
+    """In-memory patient store (session life only, no persistence, size-capped)."""
+
+    def __init__(self, max_patients: int = MAX_PATIENTS) -> None:
+        self._max = max_patients
+        self._items: OrderedDict[str, Patient] = OrderedDict()
+
+    def create(self, validation: ValidationResult) -> Patient:
+        patient = Patient(id=uuid.uuid4().hex, validation=validation)
+        self._items[patient.id] = patient
+        while len(self._items) > self._max:
+            self._items.popitem(last=False)
+        return patient
+
+    def get(self, patient_id: str) -> Optional[Patient]:
+        return self._items.get(patient_id)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+# --- shared resources -----------------------------------------------------------
+
+
+def _default_cache() -> Cache:
+    path = os.environ.get(CACHE_DB_ENV_VAR)
+    return Cache(path) if path else get_cache()
+
+
+def _new_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT})
+
+
+def _cache(app: FastAPI) -> Cache:
+    if app.state.cache is None:
+        app.state.cache = _default_cache()
+    return app.state.cache
+
+
+def _client(app: FastAPI) -> httpx.AsyncClient:
+    # Normally created by the lifespan; created lazily if the app runs without it.
+    if app.state.http_client is None:
+        app.state.http_client = _new_http_client()
+        app.state.owns_http_client = True
+    return app.state.http_client
+
+
+# --- orchestration ------------------------------------------------------------------
+
+
+def _osv_reason(pv: Optional[PackageVulns]) -> Optional[str]:
+    if pv is None:
+        return OSV_NOT_QUERIED_REASON
+    return pv.unknown_reason
+
+
+def _apply_osv_status(node: PackageNode, pv: Optional[PackageVulns]) -> None:
+    """Map the OSV outcome onto NodeStatus (see module docstring for the rules)."""
+    if node.status != NodeStatus.HEALTHY:
+        return  # UNKNOWN and CONFLICT are kept; VULNERABLE cannot occur yet
+    if pv is None or pv.is_unknown:
+        node.status = NodeStatus.UNKNOWN
+        node.unknown_reason = f"Vulnerability status unknown: {_osv_reason(pv)}"
+    elif pv.findings:
+        node.status = NodeStatus.VULNERABLE
+
+
+async def analyse(
+    validation: ValidationResult, cache: Cache, client: httpx.AsyncClient
+) -> Analysis:
+    """Run metadata -> graph -> conflicts -> OSV for one patient."""
+    graph = await build_declared_graph_async(validation.requirements, cache, client)
+    metadata_status = {
+        n.id: {
+            "status": "unknown" if n.status == NodeStatus.UNKNOWN else "recovered",
+            "reason": n.unknown_reason,
+        }
+        for n in graph.nodes()
+    }
+
+    conflicts = detect_conflicts(graph)
+    mark_conflicts(graph, conflicts)
+
+    keys = [(n.id, str(n.pinned_version)) for n in graph.nodes() if n.pinned_version is not None]
+    result = await query_vulnerabilities(keys, cache, client) if keys else OSVResult()
+
+    osv: dict[str, Optional[PackageVulns]] = {}
+    for node in graph.nodes():
+        pv = None
+        if node.pinned_version is not None:
+            pv = result.per_package.get((node.id, str(node.pinned_version)))
+        osv[node.id] = pv
+        _apply_osv_status(node, pv)
+
+    return Analysis(graph=graph, conflicts=conflicts, osv=osv, metadata_status=metadata_status)
+
+
+async def _ensure_analysis(app: FastAPI, patient: Patient) -> Analysis:
+    if patient.analysis is None:
+        async with patient.lock:
+            if patient.analysis is None:
+                patient.analysis = await analyse(patient.validation, _cache(app), _client(app))
+    return patient.analysis
+
+
+# --- serialization ----------------------------------------------------------------
+
+
+def _requirement_json(req) -> dict[str, Any]:
+    return {
+        "canonical_name": req.canonical_name,
+        "extras": sorted(req.extras),
+        "specifier": req.specifier,
+        "marker": req.marker,
+        "pinned": req.pinned,
+        "line_number": req.line_number,
+    }
+
+
+def _upload_summary(validation: ValidationResult) -> dict[str, int]:
+    reqs = validation.requirements
+    pinned = sum(1 for r in reqs if r.pinned)
+    return {
+        "requirement_count": len(reqs),
+        "pinned_count": pinned,
+        "unpinned_count": len(reqs) - pinned,
+        "error_count": len(validation.errors),
+    }
+
+
+def _osv_node_view(pv: Optional[PackageVulns]) -> dict[str, Any]:
+    if pv is None or pv.is_unknown:
+        reason = _osv_reason(pv)
+        return {
+            "status": "unknown",
+            "reason": reason,
+            "raw_count": None,
+            "dedup_count": None,
+            "label": pv.label if pv is not None else f"Vulnerability status unknown: {reason}",
+        }
+    return {
+        "status": "checked",
+        "reason": None,
+        "raw_count": pv.raw_count,
+        "dedup_count": pv.dedup_count,
+        "label": pv.label,
+    }
+
+
+def _vulnerability_json(node: PackageNode, pv: Optional[PackageVulns]) -> dict[str, Any]:
+    if pv is None:
+        reason = OSV_NOT_QUERIED_REASON
+        return {
+            "version": str(node.pinned_version) if node.pinned_version is not None else None,
+            "raw_count": None,
+            "dedup_count": None,
+            "label": f"Vulnerability status unknown: {reason}",
+            "is_unknown": True,
+            "unknown_reason": reason,
+            "evidence": None,
+            "findings": [],
+        }
+    return {
+        "version": pv.version,
+        "raw_count": pv.raw_count,
+        "dedup_count": pv.dedup_count,
+        "label": pv.label,
+        "is_unknown": pv.is_unknown,
+        "unknown_reason": pv.unknown_reason,
+        "evidence": pv.evidence.model_dump(mode="json"),
+        "findings": [
+            {
+                "ids": list(f.ids),
+                "severity_label": f.severity_label,
+                "severity_source": f.severity_source,
+                "advisories": [
+                    {
+                        "id": a.osv_id,
+                        "aliases": list(a.aliases),
+                        "url": a.url,
+                        "modified_at": a.modified_at.isoformat() if a.modified_at else None,
+                        "severity_label": a.severity_label,
+                        "severity_source": a.severity_source,
+                        "evidence": a.evidence.model_dump(mode="json"),
+                    }
+                    for a in f.advisories
+                ],
+            }
+            for f in pv.findings
+        ],
+    }
+
+
+def graph_json(patient: Patient) -> dict[str, Any]:
+    """Serialize a patient's analysis for GET /api/patients/{id}."""
+    analysis = patient.analysis
+    assert analysis is not None
+    graph = analysis.graph
+    conflict_nodes = {n for c in analysis.conflicts for n in (c.requirer, c.required)}
+    conflict_edges = {(c.requirer, c.required, c.specifier) for c in analysis.conflicts}
+
+    nodes = []
+    status_counts = {s.value: 0 for s in NodeStatus}
+    for node in graph.nodes():
+        pv = analysis.osv.get(node.id)
+        status_counts[node.status.value] += 1
+        version = str(node.pinned_version) if node.pinned_version is not None else None
+        finding_count = len(pv.findings) if pv is not None and not pv.is_unknown else 0
+        nodes.append(
+            {
+                "id": node.id,
+                "canonical_name": node.canonical_name,
+                "version": version,
+                "pinned_version": version,
+                "requested_spec": node.requested_spec,
+                "pinned": node.pinned,
+                "is_root": node.is_root,
+                "status": node.status.value,
+                "unknown_reason": node.unknown_reason,
+                "evidence": node.evidence.model_dump(mode="json") if node.evidence else None,
+                "metadata": analysis.metadata_status.get(
+                    node.id, {"status": "unknown", "reason": None}
+                ),
+                "osv": _osv_node_view(pv),
+                "vulnerable": finding_count > 0,
+                "finding_count": finding_count,
+                "in_conflict": node.id in conflict_nodes,
+            }
+        )
+
+    edges = []
+    for edge in graph.edges():
+        data = edge.model_dump(mode="json")
+        data["conflict"] = (edge.source, edge.target, edge.specifier) in conflict_edges
+        edges.append(data)
+
+    unknowns = [
+        {"id": n.id, "reason": n.unknown_reason}
+        for n in graph.nodes()
+        if n.status == NodeStatus.UNKNOWN
+    ]
+
+    return {
+        "patient_id": patient.id,
+        "graph_kind": "declared",
+        "graph_label": GRAPH_LABEL,
+        "target_environment": dict(graph.target_env),
+        "target_environment_label": TARGET_ENV_LABEL,
+        "nodes": nodes,
+        "edges": edges,
+        "conflicts": [c.model_dump(mode="json") for c in analysis.conflicts],
+        "unknowns": unknowns,
+        "vulnerabilities": {n.id: _vulnerability_json(n, analysis.osv.get(n.id)) for n in graph.nodes()},
+        "errors": [e.model_dump(mode="json") for e in patient.validation.errors],
+        "summary": {
+            "node_count": len(nodes),
+            "edge_count": len(edges),
+            "conflict_count": len(analysis.conflicts),
+            "unknown_count": len(unknowns),
+            "status_counts": status_counts,
+        },
+    }
+
+
+# --- upload helpers ---------------------------------------------------------------
+
+
+class _UploadError(Exception):
+    def __init__(self, status: int, reason: str, message: str, rejected: bool = False):
+        super().__init__(message)
+        self.status = status
+        self.reason = reason
+        self.message = message
+        self.rejected = rejected
+
+    def response(self) -> JSONResponse:
+        return JSONResponse(
+            status_code=self.status,
+            content={
+                "patient_id": None,
+                "rejected": self.rejected,
+                "errors": [
+                    {"line_number": None, "message": self.message, "reason": self.reason}
+                ],
+            },
+        )
+
+
+def _too_large(cap: int) -> _UploadError:
+    return _UploadError(
+        413,
+        "byte_size_exceeded",
+        f"Request body exceeds {cap} bytes; manifests are limited to {MAX_MANIFEST_BYTES} bytes",
+        rejected=True,
+    )
+
+
+async def _read_capped_body(request: Request, cap: int) -> bytes:
+    """Read the body, refusing as soon as it exceeds `cap` bytes."""
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > cap:
+                raise _too_large(cap)
+        except ValueError:
+            raise _UploadError(400, "bad_request", "Invalid Content-Length header")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > cap:
+            raise _too_large(cap)
+    return bytes(buf)
+
+
+def _replay_request(request: Request, body: bytes) -> Request:
+    """A Request over the already-read (capped) body, so Starlette can parse the form."""
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    return Request(request.scope, receive)
+
+
+def _decode(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise _UploadError(400, "encoding", "Manifest must be UTF-8 text")
+
+
+async def _manifest_text(request: Request) -> str:
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type == "multipart/form-data":
+        body = await _read_capped_body(request, MAX_MULTIPART_BODY_BYTES)
+        form = await _replay_request(request, body).form(max_files=1, max_fields=10)
+        try:
+            upload = form.get("file")
+            if not isinstance(upload, UploadFile):
+                raise _UploadError(400, "bad_request", 'Multipart upload needs a file field named "file"')
+            return _decode(await upload.read())
+        finally:
+            await form.close()
+    if content_type == "application/json":
+        body = await _read_capped_body(request, MAX_JSON_BODY_BYTES)
+        try:
+            payload = json.loads(_decode(body))
+        except ValueError:
+            raise _UploadError(400, "bad_request", "Body is not valid JSON")
+        if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+            raise _UploadError(400, "bad_request", 'JSON body must be {"text": "<requirements>"}')
+        return payload["text"]
+    raise _UploadError(
+        415, "unsupported_media_type", "Send multipart/form-data (field \"file\") or application/json"
+    )
+
+
+def _create_patient(app: FastAPI, text: str, extra: Optional[dict[str, Any]] = None) -> JSONResponse:
+    validation = validate_manifest(text)
+    errors = [e.model_dump(mode="json") for e in validation.errors]
+    summary = _upload_summary(validation)
+
+    if validation.rejected:  # R1.3 file-level rejection
+        return JSONResponse(
+            status_code=400,
+            content={"patient_id": None, "rejected": True, "errors": errors, "requirements": [], "summary": summary},
+        )
+    if not validation.requirements:
+        errors.append(
+            {
+                "line_number": None,
+                "message": "No acceptable requirement lines; no patient was created",
+                "reason": "no_valid_requirements",
+            }
+        )
+        return JSONResponse(
+            status_code=422,
+            content={"patient_id": None, "rejected": True, "errors": errors, "requirements": [], "summary": summary},
+        )
+
+    patient = app.state.patients.create(validation)
+    content = {
+        "patient_id": patient.id,
+        "requirements": [_requirement_json(r) for r in validation.requirements],
+        "errors": errors,
+        "rejected": False,
+        "summary": summary,
+    }
+    if extra:
+        content.update(extra)
+    return JSONResponse(status_code=200, content=content)
+
+
+def _get_patient(app: FastAPI, patient_id: str) -> Patient:
+    patient = app.state.patients.get(patient_id)
+    if patient is None:
+        raise HTTPException(status_code=404, detail="patient not found")
+    return patient
+
+
+# --- routes ---------------------------------------------------------------------
+
+router = APIRouter()
+
+
+class ForceRemoveRequest(BaseModel):
+    package: str = Field(..., min_length=1, max_length=200)
+
+
+@router.get("/")
+async def index() -> dict[str, Any]:
+    """Placeholder until the autopsy UI exists (task 12.2)."""
+    return {
+        "name": "PostMortem 2.0",
+        "tagline": "Don't just scan your dependencies. Perform surgery before you change them.",
+        "target_environment": TARGET_ENV_LABEL,
+        "endpoints": [
+            "POST /api/patients",
+            "POST /api/patients/sample",
+            "GET /api/patients/{id}",
+            "POST /api/patients/{id}/force-remove",
+        ],
+    }
+
+
+@router.post("/api/patients")
+async def create_patient(request: Request) -> JSONResponse:
+    try:
+        text = await _manifest_text(request)
+    except _UploadError as exc:
+        return exc.response()
+    return _create_patient(request.app, text)
+
+
+@router.post("/api/patients/sample")
+async def create_sample_patient(request: Request) -> JSONResponse:
+    text = SAMPLE_PATH.read_text(encoding="utf-8")
+    return _create_patient(request.app, text, extra={"sample": SAMPLE_NAME})
+
+
+@router.get("/api/patients/{patient_id}")
+async def get_patient(patient_id: str, request: Request) -> dict[str, Any]:
+    patient = _get_patient(request.app, patient_id)
+    await _ensure_analysis(request.app, patient)
+    return graph_json(patient)
+
+
+@router.post("/api/patients/{patient_id}/force-remove")
+async def force_remove_route(
+    patient_id: str, body: ForceRemoveRequest, request: Request
+) -> dict[str, Any]:
+    patient = _get_patient(request.app, patient_id)
+    analysis = await _ensure_analysis(request.app, patient)
+    try:
+        result = force_remove(analysis.graph, body.package)
+    except PackageNotInGraph as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return result.model_dump(mode="json")
+
+
+# --- app factory --------------------------------------------------------------------
+
+
+def create_app(
+    cache: Optional[Cache] = None, http_client: Optional[httpx.AsyncClient] = None
+) -> FastAPI:
+    """
+    Build the FastAPI app. Tests pass an in-memory Cache and an httpx client on a
+    MockTransport; at runtime both are created here / in the lifespan. A client passed
+    in is owned by the caller and is not closed on shutdown.
+    """
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        _cache(app)
+        _client(app)
+        try:
+            yield
+        finally:
+            if app.state.owns_http_client and app.state.http_client is not None:
+                await app.state.http_client.aclose()
+                app.state.http_client = None
+                app.state.owns_http_client = False
+
+    app = FastAPI(
+        title="PostMortem 2.0",
+        description="Dependency surgery lab: declared graph, conflicts, OSV findings, force remove.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.cache = cache
+    app.state.http_client = http_client
+    app.state.owns_http_client = False
+    app.state.patients = PatientStore()
+    app.include_router(router)
+    return app
+
+
+app = create_app()

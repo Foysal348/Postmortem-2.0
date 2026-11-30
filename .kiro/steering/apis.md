@@ -69,39 +69,31 @@ Returns package metadata and all available release files for a specific version.
 **Endpoint:** `POST https://api.osv.dev/v1/querybatch`
 
 Queries multiple packages for known vulnerabilities in a single request.
+Verified against the [OSV querybatch docs](https://google.github.io/osv.dev/post-v1-querybatch/).
 
-**Request shape:**
+**Request shape:** (at most 1000 queries per request)
 ```json
 {
   "queries": [
-    {"package": {"purl": "pkg:pypi/package@1.2.3"}},
-    {"package": {"purl": "pkg:pypi/other@2.0"}}
+    {"package": {"name": "requests", "ecosystem": "PyPI"}, "version": "2.19.0"},
+    {"package": {"name": "six", "ecosystem": "PyPI"}, "version": "1.16.0"}
   ]
 }
 ```
+Do **not** send both `version` and a versioned `purl` in one query. PostMortem uses `name` + `ecosystem` + `version`.
 
 **Response shape:**
 ```json
 {
   "results": [
     {
-      "query": {"package": {"purl": "pkg:pypi/package@1.2.3"}},
       "vulns": [
-        {
-          "id": "GHSA-xxxx-yyyy-zzzz",
-          "severity": "HIGH",
-          "summary": "Brief description"
-        },
-        {
-          "id": "CVE-2024-12345",
-          "severity": "CRITICAL"
-        }
-      ]
+        {"id": "GHSA-x84v-xcm2-53pg", "modified": "2024-02-20T14:30:00Z"},
+        {"id": "PYSEC-2018-28", "modified": "2021-06-10T06:51:00Z"}
+      ],
+      "next_page_token": "opaque-token"
     },
-    {
-      "query": {"package": {"purl": "pkg:pypi/other@2.0"}},
-      "vulns": []
-    }
+    {}
   ]
 }
 ```
@@ -110,12 +102,15 @@ Queries multiple packages for known vulnerabilities in a single request.
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `results` | array | yes | One entry per query |
-| `results[].query` | object | yes | Echo of the input query |
-| `results[].vulns` | array | yes | Vulnerability records; may be empty |
-| `vulns[].id` | string | yes | Unique ID (CVE, GHSA, etc.) |
-| `vulns[].severity` | string | no | One of: `"CRITICAL"`, `"HIGH"`, `"MEDIUM"`, `"LOW"`, `"UNKNOWN"` |
-| `vulns[].summary` | string | no | Human-readable description |
+| `results` | array | yes | One entry per query, **aligned positionally** with `queries`. There is no query echo. |
+| `results[].vulns` | array | no | `{id, modified}` only. A result with no vulns may be `{}` (missing key); treat as empty. |
+| `results[].next_page_token` | string | no | Present when that query has more results |
+| `vulns[].id` | string | yes | OSV record ID (GHSA, PYSEC, CVE, ...) |
+| `vulns[].modified` | string | yes | RFC 3339 timestamp |
+
+Batch results contain **no severity, summary or aliases**. Fetch each id from the detail endpoint for those.
+
+**Pagination:** re-send only the queries whose result had `next_page_token`, adding `"page_token": "<token>"` to those query items, and merge the returned vulns into the same positions. Repeat until no tokens remain.
 
 ### Detail Endpoint
 
@@ -149,7 +144,11 @@ Retrieves full vulnerability details for a specific ID.
   "references": [
     {"type": "WEB", "url": "https://github.com/..."},
     {"type": "ADVISORY", "url": "https://..."}
-  ]
+  ],
+  "severity": [
+    {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}
+  ],
+  "database_specific": {"severity": "MODERATE", "github_reviewed": true}
 }
 ```
 
@@ -158,16 +157,25 @@ Retrieves full vulnerability details for a specific ID.
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | string | Same as requested ID |
-| `aliases` | array | Alternate IDs (e.g., CVE if original was GHSA) |
+| `aliases` | array | Optional. Alternate IDs (e.g., CVE if original was GHSA) |
+| `modified` | string | RFC 3339; may carry more than 6 fractional digits |
 | `affected[].package.purl` | string | PURL of affected package |
 | `affected[].ranges[].events` | array | `introduced` and `fixed` versions |
 | `references` | array | Links to advisories, patches, etc. |
+| `severity[]` | array | Optional. Items `{"type": "CVSS_V2" \| "CVSS_V3" \| "CVSS_V4", "score": "<vector>"}`. `score` is a **vector string**, not a number. |
+| `database_specific.severity` | string | Optional. GHSA records use `"LOW"`, `"MODERATE"`, `"HIGH"`, `"CRITICAL"`. |
+
+**Severity rules (R5.3, R5.5, R5.6):**
+1. `database_specific.severity` if present → source `database_specific.severity`.
+2. Else compute the CVSS v3.x base score from a `CVSS_V3` vector (standard formula, Roundup to 1 decimal) and band it: 0.1–3.9 LOW, 4.0–6.9 MODERATE, 7.0–8.9 HIGH, 9.0–10.0 CRITICAL. 0.0 is not usable → source `cvss`.
+3. Else `"severity unknown"`, source `none`. CVSS_V2/CVSS_V4-only records and unparseable vectors land here; never guess, never label them critical.
+No other field (summary, `affected[].ecosystem_specific`, etc.) is consulted.
 
 **Implementation notes:**
 - OSV IDs can be `CVE-XXXX-XXXXX` or `GHSA-xxxx-yyyy-zzzz` or other schemes
-- `aliases` list captures cross-references (e.g., CVE linking to GHSA)
-- Batch query is **efficient** for checking many packages at once
-- Detail endpoint provides vulnerability history and patch information
+- `aliases` list captures cross-references (e.g., CVE linking to GHSA); dedup is union-find over record ids + aliases
+- Human-facing link for a record: `https://osv.dev/vulnerability/{id}`
+- An empty result means "No known OSV records found — no OSV record does not mean safe", never "safe"
 - OSV records may not perfectly match pip-report findings due to different data sources
 
 ---
