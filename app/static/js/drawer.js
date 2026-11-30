@@ -461,8 +461,11 @@
     if (typeof d.id === "string") openDrawer(d.id, d.opener || null);
   });
 
+  // A new or cleared patient never starts in the what-if view.
   function forget() {
     restore(true);
+    surgery = null;
+    $("surgery-banner").hidden = true;
     closeDrawer(false);
   }
   document.addEventListener("postmortem:patient-loaded", forget);

@@ -5,7 +5,10 @@ Implements R2 (Metadata Recovery) with exhaustive error handling and evidence tr
 
 The recovery flow for a pinned package@version:
 1. Stage 1: Fetch PyPI release JSON, parse requires_dist (R2.1)
-2. Stage 2: If empty/missing, download wheel and read .dist-info/METADATA (R2.2)
+2. Stage 2: If empty/missing, read the wheel's .dist-info/METADATA (R2.2): the small
+   PEP 658 .metadata file PyPI serves next to the wheel when its sha256 is listed,
+   else the wheel itself. The release JSON from Stage 1 is reused, and the parsed
+   Requires-Dist lines are cached, so a warm cache makes no network request.
 3. Stage 3: If no wheel exists, mark as Unknown (R2.3)
 
 All failures are caught and converted to Unknown results (R2.10).
@@ -13,6 +16,7 @@ Every edge carries evidence of its source (R2.4).
 Unpinned nodes skip all fetching (R2.6).
 """
 
+import hashlib
 import io
 import json
 import re
@@ -44,6 +48,13 @@ HTTP_TIMEOUT = 10
 # Regex to parse RFC 822 Requires-Dist header
 # Format: "Requires-Dist: name[extras] specifier [; marker]"
 REQUIRES_DIST_REGEX = re.compile(r"^Requires-Dist:\s*(.+)$", re.IGNORECASE)
+
+
+class _FallThrough:
+    """Stage 1 found no requires_dist: carries the release JSON on to Stage 2."""
+
+    def __init__(self, release_data: dict):
+        self.release_data = release_data
 
 
 class MetadataRecoveryError(Exception):
@@ -93,15 +104,16 @@ async def recover_metadata(
     try:
 
         # Stage 1: Try PyPI JSON (R2.1)
-        result = await _stage1_pypi_json(
+        stage1 = await _stage1_pypi_json(
             req.canonical_name, version_str, cache, http_client
         )
-        if result is not None:
-            return result
+        if isinstance(stage1, MetadataResult):
+            return stage1
 
-        # Stage 2: Try wheel METADATA (R2.2)
+        # Stage 2: Try wheel METADATA (R2.2), reusing Stage 1's release JSON
+        release_data = stage1.release_data if isinstance(stage1, _FallThrough) else {}
         result = await _stage2_wheel_metadata(
-            req.canonical_name, version_str, cache, http_client
+            req.canonical_name, version_str, release_data, cache, http_client
         )
         if result is not None:
             return result
@@ -143,7 +155,7 @@ async def _stage1_pypi_json(
     version: str,
     cache: Cache,
     http_client: httpx.AsyncClient,
-) -> Optional[MetadataResult]:
+) -> "MetadataResult | _FallThrough":
     """
     Stage 1: Recover dependencies from PyPI release JSON.
 
@@ -159,7 +171,8 @@ async def _stage1_pypi_json(
         http_client: HTTP client
 
     Returns:
-        MetadataResult if requires_dist is present and non-empty, else None (falls to Stage 2)
+        MetadataResult (success or Unknown), or _FallThrough carrying the release JSON
+        when requires_dist is empty or missing (Stage 2 runs next).
     """
     url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
     try:
@@ -246,7 +259,7 @@ async def _stage1_pypi_json(
         # requires_dist is empty or missing; fall through to Stage 2
         # This is intentional: some packages have empty requires_dist in PyPI JSON
         # but have dependencies listed in wheel METADATA (e.g., flask 0.12.2)
-        return None
+        return _FallThrough(cached_response)
 
     except httpx.TimeoutException:
         # R2.7: PyPI timeout
@@ -278,118 +291,141 @@ def _unknown(
     )
 
 
+def _wheel_metadata_cache_key(package_name: str, version: str) -> str:
+    return f"wheel-metadata:{package_name}@{version}"
+
+
+def _pick_wheel(urls: list) -> Optional[dict]:
+    """
+    Choose which wheel of the release to read METADATA from.
+
+    Only bdist_wheel files listed in the PyPI JSON with an https URL are used (never a
+    constructed URL). Pure wheels (*-none-any.whl) come first, then the smallest file:
+    wheels of one release share their Requires-Dist (platform differences are carried
+    by markers), so reading the smallest one avoids multi-megabyte downloads.
+    """
+    wheels = [
+        u
+        for u in urls
+        if isinstance(u, dict)
+        and u.get("packagetype") == "bdist_wheel"
+        and str(u.get("filename") or "").endswith(".whl")
+        and str(u.get("url") or "").startswith("https://")
+    ]
+    if not wheels:
+        return None
+
+    def rank(item: dict) -> tuple:
+        size = item.get("size")
+        return (
+            0 if str(item["filename"]).endswith("-none-any.whl") else 1,
+            size if isinstance(size, int) else float("inf"),
+        )
+
+    return min(wheels, key=rank)
+
+
+def _core_metadata_sha256(item: dict) -> Optional[str]:
+    """sha256 of the PEP 658 metadata file PyPI serves next to the wheel, if any."""
+    for key in ("core-metadata", "data-dist-info-metadata"):
+        value = item.get(key)
+        if isinstance(value, dict) and isinstance(value.get("sha256"), str):
+            return value["sha256"]
+    return None
+
+
+async def _read_wheel_metadata(
+    item: dict, package_name: str, version: str, http_client: httpx.AsyncClient
+) -> tuple[Optional[str], str]:
+    """
+    Return (METADATA text or None, evidence URL) for one wheel.
+
+    PEP 658/714: PyPI serves the wheel's METADATA file at <wheel url>.metadata and
+    lists its sha256 under "core-metadata". That file is a few KB instead of a wheel of
+    several MB. It is used only when its sha256 matches; otherwise the wheel itself is
+    downloaded and METADATA is read from the zip. Package code is never executed.
+    """
+    wheel_url = str(item["url"])
+    expected = _core_metadata_sha256(item)
+    if expected:
+        meta_url = wheel_url + ".metadata"
+        response = await http_client.get(meta_url)
+        if response.status_code == 200:
+            body = response.content
+            if hashlib.sha256(body).hexdigest() == expected.lower():
+                try:
+                    return body.decode("utf-8"), meta_url
+                except UnicodeDecodeError:
+                    pass
+    wheel_response = await http_client.get(wheel_url)
+    wheel_response.raise_for_status()
+    return _extract_metadata_from_wheel(wheel_response.content, package_name, version), wheel_url
+
+
 async def _stage2_wheel_metadata(
     package_name: str,
     version: str,
+    release_data: dict,
     cache: Cache,
     http_client: httpx.AsyncClient,
 ) -> Optional[MetadataResult]:
     """
-    Stage 2: Recover dependencies from wheel .dist-info/METADATA.
+    Stage 2: Recover dependencies from wheel .dist-info/METADATA (R2.2).
 
-    Implements R2.2: find bdist_wheel, download, extract METADATA, parse Requires-Dist.
-
-    This stage is triggered when:
-    - Stage 1 returned None (empty requires_dist in PyPI JSON), or
-    - Stage 1 returned Unknown (network error, 404, etc.)
-
-    Args:
-        package_name: Canonical package name
-        version: Version string
-        cache: Cache instance
-        http_client: HTTP client
+    Runs when Stage 1 found an empty or missing requires_dist. It reuses the release
+    JSON Stage 1 already fetched (or read from the cache), so no second PyPI request is
+    made. The parsed Requires-Dist lines are cached, so a warm cache makes no request.
 
     Returns:
-        MetadataResult with dependencies from wheel METADATA, or None if wheel not found
+        MetadataResult (a wheel with no Requires-Dist means 0 dependencies, not
+        Unknown), an Unknown result for an unreadable wheel or a network failure, or
+        None when the release has no wheel (Stage 3: Unknown).
     """
+    url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
+    cache_key = _wheel_metadata_cache_key(package_name, version)
     try:
-        # Fetch PyPI release JSON to find wheel URLs
-        url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
-        response = await http_client.get(url)
+        cached = cache.get_pypi_json(cache_key)
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("requires_dist"), list)
+            and isinstance(cached.get("url"), str)
+        ):
+            requires_dist_lines = [r for r in cached["requires_dist"] if isinstance(r, str)]
+            evidence_url = cached["url"]
+        else:
+            urls = release_data.get("urls") or []
+            if not isinstance(urls, list):
+                return None
+            item = _pick_wheel(urls)
+            if item is None:
+                # No wheel (empty urls, or sdist-only): METADATA is not readable
+                # without building the package, so it stays Unknown (R2.3).
+                return None
 
-        if response.status_code == 404:
-            # Version not found
-            return None
-
-        response.raise_for_status()
-        release_data = response.json()
-        if not isinstance(release_data, dict):
-            return _unknown(package_name, version, url, "invalid response from PyPI")
-
-        # Find .whl files in the urls list (prefer bdist_wheel over sdist)
-        urls = release_data.get("urls") or []
-        if not isinstance(urls, list):
-            return None
-        urls = [u for u in urls if isinstance(u, dict)]
-        
-        if not urls:
-            # No files found
-            return None
-        
-        # First, try to find a wheel (bdist_wheel)
-        wheel_file = None
-        for item in urls:
-            if item.get("packagetype") == "bdist_wheel":
-                wheel_file = item
-                break
-        
-        # If no wheel found, try first sdist as fallback
-        if not wheel_file:
-            for item in urls:
-                if item.get("packagetype") == "sdist":
-                    wheel_file = item
-                    break
-        
-        if not wheel_file:
-            # No wheel or sdist found
-            return None
-
-        # Extract URL and filename
-        wheel_url = wheel_file.get("url")
-        wheel_filename = wheel_file.get("filename")
-
-        if not wheel_url or not wheel_filename:
-            return None
-
-        if not str(wheel_filename).endswith(".whl"):
-            # sdist-only: METADATA is not readable without building; stay Unknown (R2.3)
-            return None
-
-        # Download wheel
-        wheel_response = await http_client.get(wheel_url)
-        wheel_response.raise_for_status()
-
-        # Extract METADATA from wheel
-        wheel_bytes = wheel_response.content
-        metadata_text = _extract_metadata_from_wheel(
-            wheel_bytes, package_name, version
-        )
-
-        if metadata_text is None:
-            # A wheel was listed but unreadable / has no METADATA: Unknown, never healthy
-            return _unknown(
-                package_name, version, wheel_url, "wheel METADATA unreadable"
+            metadata_text, evidence_url = await _read_wheel_metadata(
+                item, package_name, version, http_client
             )
+            if metadata_text is None:
+                # A wheel was listed but unreadable / has no METADATA: Unknown, never healthy
+                return _unknown(package_name, version, evidence_url, "wheel METADATA unreadable")
 
-        # Parse Requires-Dist headers
-        requires_dist_lines = _parse_metadata_requires_dist(metadata_text)
+            requires_dist_lines = _parse_metadata_requires_dist(metadata_text)
+            cache.set_pypi_json(cache_key, {"requires_dist": requires_dist_lines, "url": evidence_url})
 
-        # Stage 2 success: even if requires_dist_lines is empty, that means 0 dependencies
-        # (not Unknown). Only return None if we can't parse the wheel at all.
+        # Even if requires_dist_lines is empty, that means 0 dependencies (not Unknown).
         edges = _parse_requires_dist(
             requires_dist_lines,
             package_name,
             EvidenceSource.WHEEL_METADATA,
-            wheel_url,
+            evidence_url,
         )
-
         return MetadataResult(
             package_name=package_name,
             version=version,
             dependencies=edges,
             evidence=Evidence(
                 source=EvidenceSource.WHEEL_METADATA,
-                url=wheel_url,
+                url=evidence_url,
                 fetched_at=datetime.now(),
             ),
             error=None,
@@ -400,13 +436,12 @@ async def _stage2_wheel_metadata(
         return _unknown(package_name, version, url, "PyPI timeout")
 
     except (httpx.RequestError, httpx.HTTPError):
-        # R2.7: network error or HTTP 5xx during stage 2 fetch
+        # R2.7: network error or HTTP error during stage 2 fetch
         return _unknown(package_name, version, url, "PyPI unreachable")
 
     except Exception:
-        # R2.10: malformed JSON or any other parse failure
+        # R2.10: malformed data or any other parse failure
         return _unknown(package_name, version, url, "invalid response from PyPI")
-
 
 def _extract_metadata_from_wheel(
     wheel_bytes: bytes, package_name: str, version: str

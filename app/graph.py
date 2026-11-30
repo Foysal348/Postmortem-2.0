@@ -17,6 +17,7 @@ Semantics of the declared graph:
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, Optional
@@ -46,6 +47,9 @@ from app.models import (
 # can read is set explicitly, because packaging fills missing keys from the host's
 # default_environment(). platform_release / platform_version are unknowable for a
 # generic Linux target and are left empty.
+# PyPI JSON / wheel METADATA requests in flight at once for one patient.
+FETCH_CONCURRENCY = 10
+
 TARGET_ENV: dict[str, str] = {
     "python_version": "3.12",
     "python_full_version": "3.12.0",
@@ -368,14 +372,29 @@ async def build_declared_graph_async(
     roots: list[ParsedRequirement],
     cache: Cache,
     http_client: Optional[httpx.AsyncClient] = None,
+    concurrency: int = FETCH_CONCURRENCY,
 ) -> DeclaredGraph:
-    """Wire recover_metadata (network + cache) into the pure builder."""
+    """
+    Wire recover_metadata (network + cache) into the pure builder.
+
+    Pinned roots are recovered concurrently on the one shared client, at most
+    `concurrency` at a time. recover_metadata never raises, so one failure cannot
+    cancel the others.
+    """
     from app.metadata import recover_metadata
 
-    results: dict[str, MetadataResult] = {}
+    unique: dict[str, ParsedRequirement] = {}
     for req in roots:
-        if req.pinned and req.canonical_name not in results:
-            results[req.canonical_name] = await recover_metadata(req, cache, http_client)
+        if req.pinned and req.canonical_name not in unique:
+            unique[req.canonical_name] = req
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def one(req: ParsedRequirement) -> MetadataResult:
+        async with sem:
+            return await recover_metadata(req, cache, http_client)
+
+    outcomes = await asyncio.gather(*(one(r) for r in unique.values()))
+    results: dict[str, MetadataResult] = dict(zip(unique, outcomes))
 
     def lookup(req: ParsedRequirement) -> MetadataResult:
         return results[req.canonical_name]

@@ -28,6 +28,9 @@
 
 * { box-sizing: border-box; }
 
+/* The hidden attribute must win over any display rule below (e.g. .surgery-banner is a grid). */
+[hidden] { display: none !important; }
+
 html, body { margin: 0; min-height: 100%; }
 
 body {

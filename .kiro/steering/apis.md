@@ -52,7 +52,9 @@ Returns package metadata and all available release files for a specific version.
 - PostMortem queries the **versioned endpoint** (`/package/version/json`), not `/json` or `/latest/json`
 - `requires_dist` **may be `null` or empty** even if the package has dependencies (see Stage 2 fallback)
 - Prefer `bdist_wheel` over `sdist` for metadata extraction (Stage 2 lookup)
-- If no wheel exists, fall back to first sdist in `urls` list
+- An sdist cannot be read without building it, so an sdist-only release stays Unknown
+- Wheel choice: pure (`*-none-any.whl`) first, then the smallest `size`; wheels of one release share Requires-Dist
+- PEP 658/714: when a `urls[]` item has `core-metadata: {"sha256": ...}`, PyPI serves that wheel's METADATA at `<url>.metadata` (a few KB instead of a multi-MB wheel). It is used only if its sha256 matches; otherwise the wheel is downloaded
 - `urls` may be empty for some old/abandoned releases
 
 **Edge cases:**
@@ -219,7 +221,7 @@ pytest>=5.0; extra == 'test'           # Conditional on extra
 ### What PostMortem guarantees
 
 1. All PyPI queries use **versioned endpoints** (not `/latest`)
-2. Wheel downloads only use URLs from PyPI JSON (never constructed)
+2. Wheel downloads only use URLs from PyPI JSON (never constructed). The one derived URL is the PEP 658 `<wheel url>.metadata`, fetched only when PyPI lists `core-metadata` for that wheel and checked against its sha256
 3. No pip install simulation until OSV data is available
 4. All network operations are **timeouts after 60 seconds**
 5. All downloaded wheels are verified (`.dist-info/METADATA` exists before parsing)

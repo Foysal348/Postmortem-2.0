@@ -67,6 +67,7 @@ from starlette.datastructures import UploadFile
 from app.cache import Cache, get_cache
 from app.graph import (
     DeclaredGraph,
+    _pinned_version,
     PackageNotInGraph,
     build_declared_graph_async,
     detect_conflicts,
@@ -165,11 +166,15 @@ class PatientStore:
 
 def _default_cache() -> Cache:
     path = os.environ.get(CACHE_DB_ENV_VAR)
-    return Cache(path) if path else get_cache()
+    return Cache(path, keep_open=True) if path else get_cache()
+
+
+# Enough keep-alive connections for the concurrent PyPI and OSV requests of one patient.
+HTTP_LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=48)
 
 
 def _new_http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT})
+    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, limits=HTTP_LIMITS, headers={"User-Agent": USER_AGENT})
 
 
 def _cache(app: FastAPI) -> Cache:
@@ -209,8 +214,27 @@ def _apply_osv_status(node: PackageNode, pv: Optional[PackageVulns]) -> None:
 async def analyse(
     validation: ValidationResult, cache: Cache, client: httpx.AsyncClient
 ) -> Analysis:
-    """Run metadata -> graph -> conflicts -> OSV for one patient."""
-    graph = await build_declared_graph_async(validation.requirements, cache, client)
+    """
+    Run metadata -> graph -> conflicts, and OSV, for one patient.
+
+    OSV only needs the versions pinned in the manifest (every other node of a
+    declared graph has no version), so the OSV lookup runs at the same time as
+    metadata recovery instead of after it. Both share one httpx client and the
+    cache, and neither raises.
+    """
+    keys = list(dict.fromkeys(
+        (r.canonical_name, str(v))
+        for r in validation.requirements
+        if (v := _pinned_version(r)) is not None
+    ))
+
+    async def vulnerabilities() -> OSVResult:
+        return await query_vulnerabilities(keys, cache, client) if keys else OSVResult()
+
+    graph, result = await asyncio.gather(
+        build_declared_graph_async(validation.requirements, cache, client),
+        vulnerabilities(),
+    )
     metadata_status = {
         n.id: {
             "status": "unknown" if n.status == NodeStatus.UNKNOWN else "recovered",
@@ -221,9 +245,6 @@ async def analyse(
 
     conflicts = detect_conflicts(graph)
     mark_conflicts(graph, conflicts)
-
-    keys = [(n.id, str(n.pinned_version)) for n in graph.nodes() if n.pinned_version is not None]
-    result = await query_vulnerabilities(keys, cache, client) if keys else OSVResult()
 
     osv: dict[str, Optional[PackageVulns]] = {}
     for node in graph.nodes():
