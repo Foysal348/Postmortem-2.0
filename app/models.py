@@ -194,6 +194,41 @@ class DependencyEdge(BaseModel):
     )
 
 
+class MetadataResult(BaseModel):
+    """
+    Result of metadata recovery for a single package.
+
+    Returned by recover_metadata() (R2). Carries the list of recovered dependencies,
+    the evidence source, and any error that occurred (if the recovery failed).
+
+    Satisfies R2.1-R2.11: recovery with fallback chain, evidence tracking, and
+    exhaustive error handling (R2.10).
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    package_name: str = Field(
+        ...,
+        description="Canonical package name",
+    )
+    version: str = Field(
+        ...,
+        description="Version string (e.g. '1.2.3')",
+    )
+    dependencies: list[DependencyEdge] = Field(
+        default_factory=list,
+        description="List of recovered dependency edges",
+    )
+    evidence: Evidence = Field(
+        ...,
+        description="Evidence of where this metadata came from (pypi-json, wheel-metadata, unknown)",
+    )
+    error: Optional[str] = Field(
+        default=None,
+        description="If recovery failed or was skipped, a human-readable reason",
+    )
+
+
 class Conflict(BaseModel):
     """
     A version conflict: requirer declares a specifier that the pinned version violates.

@@ -72,7 +72,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Never cache failures as success: 404 cached as durable Unknown; timeout cached with short TTL
     - _Requirements: R2.5_
 
-  - [~] 4.2 Implement PyPI JSON → wheel METADATA → Unknown fallback chain
+  - [x] 4.2 Implement PyPI JSON → wheel METADATA → Unknown fallback chain
     - Implement `recover_dependencies(req: ParsedRequirement, cache: Cache) -> MetadataResult`
     - R2.1: for pinned `name==version`, GET PyPI JSON, read `info.requires_dist`; each becomes a `DependencyEdge` with `evidence.source = "pypi-json"`
     - R2.2: if `requires_dist` missing/empty, find `bdist_wheel` in `releases[version]`, download wheel, read `.dist-info/METADATA` `Requires-Dist` headers without executing package code; `evidence.source = "wheel-metadata"`

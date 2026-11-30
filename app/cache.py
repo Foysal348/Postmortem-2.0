@@ -62,6 +62,11 @@ class Cache:
             "osv_details_misses": 0,
         }
 
+        # For in-memory databases, keep a persistent connection to avoid losing data
+        self._mem_conn: Optional[sqlite3.Connection] = None
+        if self.db_path == ":memory:":
+            self._mem_conn = sqlite3.connect(":memory:")
+
         # Initialize database schema
         self.init_cache()
 
@@ -73,13 +78,20 @@ class Cache:
         Thread-safe and idempotent.
         """
         with self._lock:
-            # Ensure parent directory exists
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+            # Ensure parent directory exists (skip for in-memory databases)
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
 
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
+
                 # Create pypi_cache table
                 cursor.execute(
                     """
@@ -118,7 +130,8 @@ class Cache:
 
                 conn.commit()
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def get_pypi_json(self, package_name: str) -> Optional[dict]:
         """
@@ -131,10 +144,16 @@ class Cache:
             Cached response dict if fresh and present, else None.
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
+
                 cursor.execute(
                     "SELECT response_json, fetched_at, ttl_seconds FROM pypi_cache WHERE package_name = ?",
                     (package_name,),
@@ -160,7 +179,8 @@ class Cache:
                     return None
 
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def set_pypi_json(
         self, package_name: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
@@ -174,10 +194,15 @@ class Cache:
             ttl_seconds: Time-to-live in seconds (default 24h).
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
                 response_json = json.dumps(response)
                 fetched_at = datetime.now()
 
@@ -192,7 +217,8 @@ class Cache:
 
                 conn.commit()
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def get_osv_query(self, query_hash: str) -> Optional[dict]:
         """
@@ -205,10 +231,16 @@ class Cache:
             Cached response dict if fresh and present, else None.
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
+
                 cursor.execute(
                     "SELECT response_json, fetched_at, ttl_seconds FROM osv_cache WHERE query_hash = ?",
                     (query_hash,),
@@ -234,7 +266,8 @@ class Cache:
                     return None
 
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def set_osv_query(
         self, query_hash: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
@@ -248,10 +281,15 @@ class Cache:
             ttl_seconds: Time-to-live in seconds (default 24h).
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
                 response_json = json.dumps(response)
                 fetched_at = datetime.now()
 
@@ -266,7 +304,8 @@ class Cache:
 
                 conn.commit()
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def get_osv_details(self, osv_id: str) -> Optional[dict]:
         """
@@ -279,10 +318,16 @@ class Cache:
             Cached response dict if fresh and present, else None.
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
+
                 cursor.execute(
                     "SELECT response_json, fetched_at, ttl_seconds FROM osv_details_cache WHERE osv_id = ?",
                     (osv_id,),
@@ -308,7 +353,8 @@ class Cache:
                     return None
 
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def set_osv_details(
         self, osv_id: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
@@ -322,10 +368,15 @@ class Cache:
             ttl_seconds: Time-to-live in seconds (default 24h).
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
                 response_json = json.dumps(response)
                 fetched_at = datetime.now()
 
@@ -340,7 +391,8 @@ class Cache:
 
                 conn.commit()
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def clear_cache(self) -> None:
         """
@@ -349,16 +401,22 @@ class Cache:
         Used for testing and cache reset. Thread-safe and idempotent.
         """
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
+            if self._mem_conn is not None:
+                conn = self._mem_conn
+                should_close = False
+            else:
+                conn = sqlite3.connect(self.db_path)
+                should_close = True
 
             try:
+                cursor = conn.cursor()
                 cursor.execute("DELETE FROM pypi_cache")
                 cursor.execute("DELETE FROM osv_cache")
                 cursor.execute("DELETE FROM osv_details_cache")
                 conn.commit()
             finally:
-                conn.close()
+                if should_close:
+                    conn.close()
 
     def cache_stats(self) -> CacheStats:
         """
