@@ -228,6 +228,16 @@ class MetadataResult(BaseModel):
         description="If recovery failed or was skipped, a human-readable reason",
     )
 
+    @property
+    def is_unknown(self) -> bool:
+        """True when recovery failed or was skipped; graph.py must map this to NodeStatus.UNKNOWN (R2.11)."""
+        return self.error is not None
+
+    @property
+    def unknown_reason(self) -> Optional[str]:
+        """Reason shown for an Unknown node (R2.7, R2.9), or None if recovered."""
+        return self.error
+
 
 class Conflict(BaseModel):
     """

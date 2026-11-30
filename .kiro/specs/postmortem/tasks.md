@@ -65,7 +65,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
 - [x] 3. Checkpoint — R1 input validation complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 4. Implement R2 metadata recovery — metadata.py and cache.py
+- [x] 4. Implement R2 metadata recovery — metadata.py and cache.py
   - [x] 4.1 Implement cache.py SQLite caching for PyPI and OSV responses
     - Create SQLite schema: `pypi_metadata`, `osv_batch`, `osv_detail` tables per the design
     - TTL-based freshness (default 24h); cache key uses canonical name (R1.4)
@@ -81,7 +81,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Wheel METADATA parsed with `packaging.requirements.Requirement` for consistent semantics
     - _Requirements: R2.1, R2.2, R2.3, R2.4_
 
-  - [~] 4.3 Implement failure handling for all external service failures
+  - [x] 4.3 Implement failure handling for all external service failures
     - R2.6: skip metadata and OSV fetching for unpinned nodes (short-circuit, return Unknown)
     - R2.7: PyPI unreachable/timeout → `status = UNKNOWN`, `unknown_reason = "PyPI unreachable"/"PyPI timeout"`
     - R2.9: package/version not on PyPI (404) → `status = UNKNOWN`, `unknown_reason = "not found on PyPI"`
@@ -100,11 +100,11 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Test 404 not-found case
     - _Requirements: R2.1, R2.2, R2.3, R2.9_
 
-- [~] 5. Checkpoint — R2 metadata recovery complete
+- [x] 5. Checkpoint — R2 metadata recovery complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 6. Implement R3 declared graph and R4 conflict detection — graph.py
-  - [~] 6.1 Implement declared graph builder with marker evaluation and Unknown status assignment
+- [x] 6. Implement R3 declared graph and R4 conflict detection — graph.py
+  - [x] 6.1 Implement declared graph builder with marker evaluation and Unknown status assignment
     - Implement `build_declared_graph(roots, metadata_lookup) -> DeclaredGraph` using `networkx.DiGraph`
     - R3.1: evaluate environment markers against the fixed `TARGET_ENV` (CPython 3.12, Linux x86_64) via `Marker.evaluate(env)`; display target environment in UI
     - R3.2: drop edges guarded by unrequested extras (P0 requests no extras; `extra == ""` evaluates False for non-empty extras)
@@ -112,23 +112,23 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Recurse into pinned transitives; unpinned/Unknown transitives become leaf Unknown nodes
     - _Requirements: R3.1, R3.2, R3.3, R2.11_
 
-  - [ ]* 6.2 Write property test P6: an Unknown node never receives a healthy status
+  - [x]* 6.2 Write property test P6: an Unknown node never receives a healthy status
     - **Property 6: An Unknown node never receives a healthy status** — for any node whose metadata is Unknown (unpinned, not found, unreachable, no wheel), status is UNKNOWN, never HEALTHY
     - **Validates: Requirements 1.6, 2.11, 3.3**
     - Generator: random graphs injecting each Unknown reason
 
-  - [ ]* 6.3 Write property test P11: edge inclusion reflects the target environment
+  - [x]* 6.3 Write property test P11: edge inclusion reflects the target environment
     - **Property 11: Edge inclusion reflects the target environment** — an edge is included iff its marker evaluates true against the fixed target environment and its extra (if any) was requested; unrequested extras are dropped
     - **Validates: Requirements 3.1, 3.2**
     - Generator: random edges with markers and extra guards
 
-  - [~] 6.4 Implement conflict detector using SpecifierSet.contains
+  - [x] 6.4 Implement conflict detector using SpecifierSet.contains
     - Implement `detect_conflicts(graph: DeclaredGraph) -> list[Conflict]`
     - R4.1: for each edge `A -> B` with specifier `S`, if B is pinned to version `V` and `V` does not satisfy `S` (`not S.contains(V)`), create a `Conflict(requirer=A, required=B, specifier=S, pinned_version=V, evidence=edge.evidence)`
     - R4.2: conflict record emitted by graph.py; torn artery rendering is a frontend concern (task 12.2)
     - _Requirements: R4.1, R4.2_
 
-  - [ ]* 6.5 Write property test P5: conflict detection agrees with reference specifier semantics
+  - [x]* 6.5 Write property test P5: conflict detection agrees with reference specifier semantics
     - **Property 5: Conflict detection agrees with the reference specifier semantics** — conflict flagged iff `packaging.specifiers.SpecifierSet.contains(S, V)` is False; record carries requirer, required, specifier, pinned version, evidence
     - **Validates: Requirements 4.1**
     - Generator: random `(SpecifierSet, Version)` pairs

@@ -88,9 +88,9 @@ async def recover_metadata(
         http_client = httpx.AsyncClient(timeout=HTTP_TIMEOUT)
         should_close_client = True
 
+    # Extract version from the pinned specifier (should be exactly "==X.Y.Z")
+    version_str = req.specifier.lstrip("=").strip()
     try:
-        # Extract version from the pinned specifier (should be exactly "==X.Y.Z")
-        version_str = req.specifier.lstrip("=").strip()
 
         # Stage 1: Try PyPI JSON (R2.1)
         result = await _stage1_pypi_json(
@@ -161,12 +161,11 @@ async def _stage1_pypi_json(
     Returns:
         MetadataResult if requires_dist is present and non-empty, else None (falls to Stage 2)
     """
+    url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
     try:
         # Try cache first (keyed by package + version)
         cache_key = f"{package_name}@{version}"
         cached_response = cache.get_pypi_json(cache_key)
-
-        url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
 
         if cached_response is None:
             # Fetch from PyPI using versioned endpoint
@@ -194,6 +193,9 @@ async def _stage1_pypi_json(
             response.raise_for_status()
             cached_response = response.json()
 
+            if not isinstance(cached_response, dict):
+                return _unknown(package_name, version, url, "invalid response from PyPI")
+
             # Cache the response
             cache.set_pypi_json(cache_key, cached_response)
         else:
@@ -213,8 +215,12 @@ async def _stage1_pypi_json(
 
         # Extract requires_dist from info section
         # (not from files list, which is the downloadable artifacts)
-        info = cached_response.get("info", {})
-        requires_dist = info.get("requires_dist")
+        info = cached_response.get("info") or {}
+        requires_dist = info.get("requires_dist") if isinstance(info, dict) else None
+        if requires_dist is not None and not isinstance(requires_dist, list):
+            return _unknown(package_name, version, url, "invalid response from PyPI")
+        if requires_dist:
+            requires_dist = [r for r in requires_dist if isinstance(r, str)]
 
         if requires_dist and len(requires_dist) > 0:
             # Stage 1 success: parse requires_dist
@@ -244,31 +250,32 @@ async def _stage1_pypi_json(
 
     except httpx.TimeoutException:
         # R2.7: PyPI timeout
-        return MetadataResult(
-            package_name=package_name,
-            version=version,
-            dependencies=[],
-            evidence=Evidence(
-                source=EvidenceSource.UNKNOWN,
-                url=url,
-                fetched_at=datetime.now(),
-            ),
-            error="PyPI timeout",
-        )
+        return _unknown(package_name, version, url, "PyPI timeout")
 
-    except (httpx.RequestError, httpx.HTTPError) as e:
-        # R2.7: PyPI unreachable
-        return MetadataResult(
-            package_name=package_name,
-            version=version,
-            dependencies=[],
-            evidence=Evidence(
-                source=EvidenceSource.UNKNOWN,
-                url=url,
-                fetched_at=datetime.now(),
-            ),
-            error="PyPI unreachable",
-        )
+    except (httpx.RequestError, httpx.HTTPError):
+        # R2.7: PyPI unreachable (connection errors, HTTP 5xx, etc.)
+        return _unknown(package_name, version, url, "PyPI unreachable")
+
+    except ValueError:
+        # Malformed JSON body (json.JSONDecodeError is a ValueError)
+        return _unknown(package_name, version, url, "invalid response from PyPI")
+
+
+def _unknown(
+    package_name: str, version: str, url: Optional[str], reason: str
+) -> MetadataResult:
+    """Build an Unknown MetadataResult carrying the reason (R2.7, R2.9, R2.10, R2.11)."""
+    return MetadataResult(
+        package_name=package_name,
+        version=version,
+        dependencies=[],
+        evidence=Evidence(
+            source=EvidenceSource.UNKNOWN,
+            url=url,
+            fetched_at=datetime.now(),
+        ),
+        error=reason,
+    )
 
 
 async def _stage2_wheel_metadata(
@@ -306,9 +313,14 @@ async def _stage2_wheel_metadata(
 
         response.raise_for_status()
         release_data = response.json()
+        if not isinstance(release_data, dict):
+            return _unknown(package_name, version, url, "invalid response from PyPI")
 
         # Find .whl files in the urls list (prefer bdist_wheel over sdist)
-        urls = release_data.get("urls", [])
+        urls = release_data.get("urls") or []
+        if not isinstance(urls, list):
+            return None
+        urls = [u for u in urls if isinstance(u, dict)]
         
         if not urls:
             # No files found
@@ -339,6 +351,10 @@ async def _stage2_wheel_metadata(
         if not wheel_url or not wheel_filename:
             return None
 
+        if not str(wheel_filename).endswith(".whl"):
+            # sdist-only: METADATA is not readable without building; stay Unknown (R2.3)
+            return None
+
         # Download wheel
         wheel_response = await http_client.get(wheel_url)
         wheel_response.raise_for_status()
@@ -350,7 +366,10 @@ async def _stage2_wheel_metadata(
         )
 
         if metadata_text is None:
-            return None
+            # A wheel was listed but unreadable / has no METADATA: Unknown, never healthy
+            return _unknown(
+                package_name, version, wheel_url, "wheel METADATA unreadable"
+            )
 
         # Parse Requires-Dist headers
         requires_dist_lines = _parse_metadata_requires_dist(metadata_text)
@@ -377,16 +396,16 @@ async def _stage2_wheel_metadata(
         )
 
     except httpx.TimeoutException:
-        # Timeout during wheel fetch; don't return Unknown yet, let Stage 3 handle it
-        return None
+        # R2.7: timeout during stage 2 fetch
+        return _unknown(package_name, version, url, "PyPI timeout")
 
     except (httpx.RequestError, httpx.HTTPError):
-        # Network error; let Stage 3 handle it
-        return None
+        # R2.7: network error or HTTP 5xx during stage 2 fetch
+        return _unknown(package_name, version, url, "PyPI unreachable")
 
     except Exception:
-        # Parse error or other issue; let Stage 3 handle it
-        return None
+        # R2.10: malformed JSON or any other parse failure
+        return _unknown(package_name, version, url, "invalid response from PyPI")
 
 
 def _extract_metadata_from_wheel(
@@ -426,7 +445,7 @@ def _extract_metadata_from_wheel(
 
             return None
 
-    except (zipfile.BadZipFile, ValueError, KeyError):
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, ValueError, KeyError, OSError, RuntimeError):
         return None
 
 

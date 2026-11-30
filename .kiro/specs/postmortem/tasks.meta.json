@@ -1,5 +1,18 @@
 {
-  "pbtResults": {},
+  "pbtResults": {
+    "6.2 Write property test P6: an Unknown node never receives a healthy status": {
+      "status": "passed",
+      "lastRunTimestamp": 1796019944569
+    },
+    "6.3 Write property test P11: edge inclusion reflects the target environment": {
+      "status": "passed",
+      "lastRunTimestamp": 1796019964269
+    },
+    "6.5 Write property test P5: conflict detection agrees with reference specifier semantics": {
+      "status": "passed",
+      "lastRunTimestamp": 1796020055595
+    }
+  },
   "executionHistory": {
     "1.1 Create project structure, pyproject.toml with uv, and directory layout": [
       {
@@ -127,6 +140,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630565715
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019440959
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019626846
       }
     ],
     "5. Checkpoint — R2 metadata recovery complete": [
@@ -134,6 +157,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630565829
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019633658
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019694861
       }
     ],
     "6.1 Implement declared graph builder with marker evaluation and Unknown status assignment": [
@@ -141,6 +174,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630566673
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019702739
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019855982
       }
     ],
     "6.4 Implement conflict detector using SpecifierSet.contains": [
@@ -148,6 +191,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630566810
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019865084
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019990167
       }
     ],
     "7. Checkpoint — Gate 1: R3/R4 declared graph and conflict detection complete": [
@@ -246,6 +299,56 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630571530
+      }
+    ],
+    "4. Implement R2 metadata recovery — metadata.py and cache.py": [
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019627189
+      }
+    ],
+    "6.2 Write property test P6: an Unknown node never receives a healthy status": [
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019866163
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019991205
+      }
+    ],
+    "6.3 Write property test P11: edge inclusion reflects the target environment": [
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019866439
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019991763
+      }
+    ],
+    "6. Implement R3 declared graph and R4 conflict detection — graph.py": [
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019990466
+      }
+    ],
+    "6.5 Write property test P5: conflict detection agrees with reference specifier semantics": [
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796019998621
+      },
+      {
+        "executionId": "0d75dbac-ef82-4f0a-a520-a0943546c603",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796020091549
       }
     ]
   }
