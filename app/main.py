@@ -98,7 +98,13 @@ SAMPLE_PATH = Path(__file__).resolve().parent.parent / "samples" / f"{SAMPLE_NAM
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Legend sections, in display order: (VISUAL_LANGUAGE key, heading).
-LEGEND_SECTIONS = [("nodes", "Organs"), ("markers", "Markers"), ("edges", "Vessels"), ("ecg", "Heart monitor")]
+LEGEND_SECTIONS = [
+    ("nodes", "Organs"),
+    ("markers", "Markers"),
+    ("edges", "Vessels"),
+    ("ecg", "Heart monitor"),
+    ("surgery", "Force remove (what-if)"),
+]
 
 TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64"
 GRAPH_LABEL = (

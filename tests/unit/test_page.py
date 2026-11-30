@@ -18,7 +18,8 @@ STATIC = Path(__file__).resolve().parents[2] / "app" / "static"
 APP_JS = STATIC / "js" / "app.js"
 GRAPH_JS = STATIC / "js" / "graph.js"
 VISUAL_JS = STATIC / "js" / "visual.js"
-OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS)
+DRAWER_JS = STATIC / "js" / "drawer.js"
+OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS, DRAWER_JS)
 FORBIDDEN = ("dead", "exploitable", "will run")
 TABLE_CLASSES = sorted({c for section in VISUAL_LANGUAGE.values() for e in section.values() for c in e["classes"]})
 
@@ -76,6 +77,7 @@ async def test_scripts_load_in_dependency_order(page):
         "/static/js/visual.js",
         "/static/js/app.js",
         "/static/js/graph.js",
+        "/static/js/drawer.js",
     ]
 
 
@@ -110,6 +112,7 @@ async def test_legend_lists_every_entry_with_its_classes(page):
         ("/static/js/app.js", "javascript"),
         ("/static/js/visual.js", "javascript"),
         ("/static/js/graph.js", "javascript"),
+        ("/static/js/drawer.js", "javascript"),
         ("/static/vendor/cytoscape.min.js", "javascript"),
         ("/static/vendor/cytoscape.LICENSE", ""),
     ],
@@ -144,12 +147,18 @@ def test_app_js_reads_class_names_from_the_table():
         assert f'"{css_class}"' not in source, css_class
 
 
-def test_graph_js_never_assigns_data_classes_by_hand():
-    """graph.js may style a class (Cytoscape selectors) but must not decide who gets it."""
-    source = GRAPH_JS.read_text(encoding="utf-8")
+@pytest.mark.parametrize("script", (GRAPH_JS, DRAWER_JS), ids=lambda p: p.name)
+def test_scripts_never_assign_data_classes_by_hand(script):
+    """Scripts may style a class but must not decide who gets it: that comes from visual.js."""
+    source = script.read_text(encoding="utf-8")
     for css_class in TABLE_CLASSES:
-        for pattern in (f'addClass("{css_class}', f'toggleClass("{css_class}', f'classes: "{css_class}'):
-            assert pattern not in source, pattern
+        for pattern in (f'addClass("{css_class}', f'toggleClass("{css_class}', f'classes: "{css_class}',
+                        f'"{css_class}"'):
+            assert pattern not in source, (script.name, pattern)
+
+
+def test_graph_js_uses_the_shared_rules():
+    source = GRAPH_JS.read_text(encoding="utf-8")
     assert "V.nodeClasses(VL" in source
     assert "V.edgeClasses(VL" in source
 
@@ -168,3 +177,52 @@ async def test_copy_rules_on_page_and_scripts(page):
         for word in FORBIDDEN:
             assert word not in lowered, word
         assert "safe" not in lowered.replace("does not mean safe", "")
+
+async def test_drawer_is_a_labelled_dialog_with_close_and_force_remove(page):
+    assert re.search(r'<aside id="drawer" class="drawer" role="dialog" aria-modal="false" '
+                     r'aria-labelledby="drawer-title"[^>]*hidden>', page)
+    assert re.search(r'<h2 id="drawer-title" tabindex="-1">', page)
+    assert re.search(r'<button id="drawer-close"[^>]*type="button">Close', page)
+    assert re.search(r'<button id="force-remove"[^>]*type="button">Force remove \(hypothetical\)</button>', page)
+    assert 'id="force-remove-error"' in page and 'role="alert"' in page
+
+
+async def test_surgery_banner_says_it_is_not_a_resolver_run(page):
+    assert re.search(r'<div id="surgery-banner" class="surgery-banner" hidden>', page)
+    assert "Hypothetical removal - not a resolver run" in page
+    assert re.search(r'<button id="surgery-restore"[^>]*type="button">Restore</button>', page)
+
+
+def test_drawer_js_carries_the_honesty_labels():
+    source = DRAWER_JS.read_text(encoding="utf-8")
+    assert "No known OSV records found \\u2014 no OSV record does not mean safe" in source
+    assert "Known OSV finding \\u2014 not proof of exploitability" in source
+    assert "Unknown: no evidence" in source
+
+
+def test_drawer_js_links_only_https_and_isolates_new_tabs():
+    source = DRAWER_JS.read_text(encoding="utf-8")
+    assert 'parsed.protocol === "https:"' in source
+    assert 'rel = "noopener noreferrer"' in source
+    assert "https://osv.dev/vulnerability/" in source
+    assert "encodeURIComponent(id)" in source
+
+
+def test_drawer_js_closes_on_escape_and_returns_focus():
+    source = DRAWER_JS.read_text(encoding="utf-8")
+    assert 'e.key === "Escape"' in source
+    assert "target.focus()" in source
+    assert "/force-remove" in source
+
+
+def test_shake_is_skipped_under_reduced_motion():
+    source = GRAPH_JS.read_text(encoding="utf-8")
+    shake = source[source.index("function shake("):source.index("function stopShake(")]
+    assert "PM.reducedMotion()" in shake
+
+
+def test_organs_are_large_and_labels_have_a_readable_floor():
+    source = GRAPH_JS.read_text(encoding="utf-8")
+    assert "var NODE_SIZE = 88;" in source
+    assert "var MIN_NODE_LABEL_PX = 13;" in source
+    assert 'cy.on("zoom", queueScaleLabels)' in source

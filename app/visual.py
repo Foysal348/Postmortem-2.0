@@ -17,6 +17,9 @@ Sections:
 - edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
            Unknown), else "normal".
 - ecg:     heart monitor states for the whole patient, see ecg_state().
+- surgery: what-if classes after POST /api/patients/{id}/force-remove, see
+           surgery_node_kind() and surgery_edge_kind(). Nothing changes on the
+           server; the page only redraws the declared graph.
 
 nodes[*].breath_ms is the organ's breathing period on the graph: a shorter period
 means a more urgent status. 0 means no breath: Unknown organs drift in fog instead.
@@ -123,6 +126,46 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
                 "Dotted amber: the required package is Unknown: no evidence, so this "
                 "requirement cannot be checked."
             ),
+        },
+    },
+    "surgery": {
+        "removed": {
+            "classes": ["fr-removed"],
+            "label": "Cut out (hypothetical)",
+            "legend": (
+                "Ghosted, dashed organ or vessel: the package you force-removed and its "
+                "own requirements. A what-if on this page only; the server and your "
+                "manifest are unchanged."
+            ),
+        },
+        "impacted": {
+            "classes": ["fr-impacted"],
+            "label": "Would bleed",
+            "legend": (
+                "Thick red outline, plus a short shake when motion is allowed: this "
+                "package declares the removed one as a requirement."
+            ),
+        },
+        "orphaned": {
+            "classes": ["fr-orphaned"],
+            "label": "Orphaned",
+            "legend": (
+                "Dashed amber outline: a requirement of the removed package that no "
+                "other package listed in the manifest still reaches."
+            ),
+        },
+        "bystander": {
+            "classes": ["fr-dimmed"],
+            "label": "Unaffected",
+            "legend": (
+                "Dimmed: does not declare the removed package and is not orphaned "
+                "by its removal."
+            ),
+        },
+        "severed": {
+            "classes": ["fr-severed"],
+            "label": "Severed vessel",
+            "legend": "Dashed red vessel: a declared requirement on the removed package.",
         },
     },
     "ecg": {
@@ -270,3 +313,70 @@ def ecg_state(payload: Optional[Mapping[str, Any]]) -> str:
     if not nodes or any(n.get("status") != "healthy" for n in nodes):
         return "weak"
     return "steady"
+
+# --- force remove (what-if) ------------------------------------------------------
+
+
+def _removed_package(result: Optional[Mapping[str, Any]]) -> Optional[str]:
+    if not result:
+        return None
+    package = result.get("package")
+    return package if isinstance(package, str) else None
+
+
+def _impacted_ids(result: Mapping[str, Any]) -> set[str]:
+    impacted = result.get("impacted")
+    if not isinstance(impacted, list):
+        return set()
+    return {
+        d["package"]
+        for d in impacted
+        if isinstance(d, Mapping) and isinstance(d.get("package"), str)
+    }
+
+
+def surgery_node_kind(node_id: str, result: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """
+    Table key (VISUAL_LANGUAGE["surgery"]) for one node, given a force-remove response.
+    None when no force remove is active. Precedence: removed > impacted > orphaned.
+    """
+    removed = _removed_package(result)
+    if removed is None:
+        return None
+    if node_id == removed:
+        return "removed"
+    if node_id in _impacted_ids(result):
+        return "impacted"
+    orphaned = result.get("orphaned")
+    if isinstance(orphaned, list) and node_id in orphaned:
+        return "orphaned"
+    return "bystander"
+
+
+def surgery_node_classes(node_id: str, result: Optional[Mapping[str, Any]]) -> list[str]:
+    kind = surgery_node_kind(node_id, result)
+    return [] if kind is None else list(VISUAL_LANGUAGE["surgery"][kind]["classes"])
+
+
+def surgery_edge_kind(
+    edge: Mapping[str, Any], result: Optional[Mapping[str, Any]]
+) -> Optional[str]:
+    """
+    Table key for one edge, given a force-remove response. Edges leaving the removed
+    package are ghosted with it ("removed"); edges into it are "severed".
+    """
+    removed = _removed_package(result)
+    if removed is None:
+        return None
+    if edge.get("source") == removed:
+        return "removed"
+    if edge.get("target") == removed:
+        return "severed"
+    return "bystander"
+
+
+def surgery_edge_classes(
+    edge: Mapping[str, Any], result: Optional[Mapping[str, Any]]
+) -> list[str]:
+    kind = surgery_edge_kind(edge, result)
+    return [] if kind is None else list(VISUAL_LANGUAGE["surgery"][kind]["classes"])

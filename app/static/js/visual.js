@@ -1,6 +1,7 @@
 /*
  * Mirror of the rules in app/visual.py: node_kind, node_marker, node_classes,
- * edge_kind, edge_classes, ecg_state. Rules only. Class names and labels always
+ * edge_kind, edge_classes, ecg_state and the force-remove (surgery) helpers.
+ * Rules only. Class names and labels always
  * come from the VISUAL_LANGUAGE table passed in (embedded in the page as
  * #visual-language), never typed here.
  *
@@ -80,6 +81,47 @@
     return "steady";
   }
 
+  // ---------- force remove (what-if) ----------
+
+  function removedPackage(result) {
+    if (!result || typeof result !== "object") return null;
+    return typeof result.package === "string" ? result.package : null;
+  }
+
+  function impactedIds(result) {
+    if (!Array.isArray(result.impacted)) return [];
+    return result.impacted
+      .filter(function (d) { return d !== null && typeof d === "object" && typeof d.package === "string"; })
+      .map(function (d) { return d.package; });
+  }
+
+  function surgeryNodeKind(nodeId, result) {
+    var removed = removedPackage(result);
+    if (removed === null) return null;
+    if (nodeId === removed) return "removed";
+    if (impactedIds(result).indexOf(nodeId) !== -1) return "impacted";
+    if (Array.isArray(result.orphaned) && result.orphaned.indexOf(nodeId) !== -1) return "orphaned";
+    return "bystander";
+  }
+
+  function surgeryNodeClasses(table, nodeId, result) {
+    var kind = surgeryNodeKind(nodeId, result);
+    return kind === null ? [] : table.surgery[kind].classes.slice();
+  }
+
+  function surgeryEdgeKind(edge, result) {
+    var removed = removedPackage(result);
+    if (removed === null) return null;
+    if (edge.source === removed) return "removed";
+    if (edge.target === removed) return "severed";
+    return "bystander";
+  }
+
+  function surgeryEdgeClasses(table, edge, result) {
+    var kind = surgeryEdgeKind(edge, result);
+    return kind === null ? [] : table.surgery[kind].classes.slice();
+  }
+
   var api = {
     SEVERITY_UNKNOWN: SEVERITY_UNKNOWN,
     own: own,
@@ -89,7 +131,11 @@
     nodeClasses: nodeClasses,
     edgeKind: edgeKind,
     edgeClasses: edgeClasses,
-    ecgState: ecgState
+    ecgState: ecgState,
+    surgeryNodeKind: surgeryNodeKind,
+    surgeryNodeClasses: surgeryNodeClasses,
+    surgeryEdgeKind: surgeryEdgeKind,
+    surgeryEdgeClasses: surgeryEdgeClasses
   };
 
   if (typeof module === "object" && module.exports) module.exports = api;

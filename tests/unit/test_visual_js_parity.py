@@ -23,6 +23,10 @@ from app.visual import (
     node_classes,
     node_kind,
     node_marker,
+    surgery_edge_classes,
+    surgery_edge_kind,
+    surgery_node_classes,
+    surgery_node_kind,
 )
 
 NODE = shutil.which("node")
@@ -40,6 +44,12 @@ const out = {
   })),
   edges: c.edges.map(([e, byId]) => ({ kind: v.edgeKind(e, byId), classes: v.edgeClasses(c.table, e, byId) })),
   ecg: c.payloads.map((p) => v.ecgState(p)),
+  surgeryNodes: c.surgeryNodes.map(([id, r]) => ({
+    kind: v.surgeryNodeKind(id, r), classes: v.surgeryNodeClasses(c.table, id, r),
+  })),
+  surgeryEdges: c.surgeryEdges.map(([e, r]) => ({
+    kind: v.surgeryEdgeKind(e, r), classes: v.surgeryEdgeClasses(c.table, e, r),
+  })),
 };
 process.stdout.write(JSON.stringify(out));
 """
@@ -119,6 +129,26 @@ PAYLOAD_CASES = [
 ]
 
 
+RESULT = {
+    "package": "p",
+    "impacted": [{"package": "both"}, {"package": "dep"}, None, {"package": 5}],
+    "orphaned": ["both", "lonely", "p"],
+}
+SURGERY_NODE_CASES = [
+    ("p", RESULT), ("both", RESULT), ("dep", RESULT), ("lonely", RESULT), ("x", RESULT),
+    ("p", None), ("p", {}), ("p", {"package": None}),
+    ("requests", {"package": "p", "impacted": "requests", "orphaned": "lonely"}),
+    ("lonely", {"package": "p", "impacted": "requests", "orphaned": "lonely"}),
+]
+SURGERY_EDGE_CASES = [
+    ({"source": "p", "target": "q"}, RESULT),
+    ({"source": "q", "target": "p"}, RESULT),
+    ({"source": "p", "target": "p"}, RESULT),
+    ({"source": "a", "target": "b"}, RESULT),
+    ({"source": "a", "target": "b"}, None),
+]
+
+
 @pytest.fixture(scope="module")
 def js_results(tmp_path_factory):
     work = tmp_path_factory.mktemp("visual_js")
@@ -130,6 +160,8 @@ def js_results(tmp_path_factory):
         "nodes": [list(c) for c in NODE_CASES],
         "edges": [list(c) for c in EDGE_CASES],
         "payloads": PAYLOAD_CASES,
+        "surgeryNodes": [list(c) for c in SURGERY_NODE_CASES],
+        "surgeryEdges": [list(c) for c in SURGERY_EDGE_CASES],
     }), encoding="utf-8")
     done = subprocess.run(
         [NODE, str(runner), str(VISUAL_JS), str(cases)],
@@ -161,3 +193,20 @@ def test_edge_rules_match_python(js_results, index):
 @pytest.mark.parametrize("index", range(len(PAYLOAD_CASES)))
 def test_ecg_rules_match_python(js_results, index):
     assert js_results["ecg"][index] == ecg_state(PAYLOAD_CASES[index])
+
+@pytest.mark.parametrize("index", range(len(SURGERY_NODE_CASES)))
+def test_surgery_node_rules_match_python(js_results, index):
+    node_id, result = SURGERY_NODE_CASES[index]
+    assert js_results["surgeryNodes"][index] == {
+        "kind": surgery_node_kind(node_id, result),
+        "classes": surgery_node_classes(node_id, result),
+    }
+
+
+@pytest.mark.parametrize("index", range(len(SURGERY_EDGE_CASES)))
+def test_surgery_edge_rules_match_python(js_results, index):
+    edge, result = SURGERY_EDGE_CASES[index]
+    assert js_results["surgeryEdges"][index] == {
+        "kind": surgery_edge_kind(edge, result),
+        "classes": surgery_edge_classes(edge, result),
+    }

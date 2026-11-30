@@ -286,8 +286,9 @@ strong { font-weight: 600; }
 
 /* ---------- patient view: organ map + organ list ---------- */
 
-.screen.patient-view { max-width: none; padding: 1.5rem 1.25rem 1.25rem; }
-.graph-label { color: var(--bone-dim); font-style: italic; margin: 0 auto 1rem; max-width: 46rem; }
+.screen.patient-view { max-width: none; padding: 1rem 1rem 1rem; }
+.patient-view h2 { font-size: clamp(1.5rem, 2.4vw, 2rem); margin-bottom: 0.25rem; }
+.graph-label { color: var(--bone-dim); font-style: italic; margin: 0 auto 0.6rem; max-width: 46rem; }
 
 .autopsy-layout {
   display: grid;
@@ -301,7 +302,7 @@ strong { font-weight: 600; }
 .btn-small { padding: 0.35rem 0.8rem; font-size: 0.92rem; }
 .graph-stage {
   position: relative;
-  height: clamp(420px, 62vh, 820px);
+  height: max(560px, calc(100vh - 12rem));
   overflow: hidden;
   border: 1px solid var(--slab-edge); border-radius: var(--radius);
   background:
@@ -313,7 +314,7 @@ strong { font-weight: 600; }
 .graph-hint { margin: 0.45rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
 
 .organ-panel {
-  max-height: calc(clamp(420px, 62vh, 820px) + 2.6rem);
+  max-height: calc(max(560px, calc(100vh - 12rem)) + 2.6rem);
   overflow: auto;
   padding: 0.75rem;
   background: rgba(0, 0, 0, 0.28);
@@ -416,6 +417,108 @@ strong { font-weight: 600; }
 .swatch.ecg-weak { color: var(--fog); border-color: var(--fog); }
 .swatch.ecg-infected { color: var(--amber); border-color: var(--amber); }
 .swatch.ecg-arrhythmia { color: var(--blood); border-color: var(--blood); }
+
+/* ---------- organ list: force-remove (what-if) states ---------- */
+
+.organ-surgery { grid-area: surgery; font-size: 0.85rem; font-weight: 600; }
+.organ { grid-template-areas: "glyph name version" "glyph status status" "glyph surgery surgery"; }
+.organ[data-surgery="bystander"] { opacity: 0.7; }
+.organ[data-surgery="impacted"] { outline: 3px solid var(--blood); outline-offset: 1px; animation: organ-shake 0.45s ease-in-out 2; }
+.organ[data-surgery="impacted"] .organ-surgery { color: var(--blood); }
+.organ[data-surgery="removed"] { border-style: dashed; }
+.organ[data-surgery="removed"] .organ-name { text-decoration: line-through; }
+.organ[data-surgery="orphaned"] { outline: 2px dashed var(--amber); outline-offset: 1px; }
+.organ[data-surgery="orphaned"] .organ-surgery { color: var(--amber); }
+@keyframes organ-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+
+/* ---------- what-if banner ---------- */
+
+.surgery-banner {
+  margin: 0 0 0.75rem;
+  padding: 0.8rem 1rem 0.9rem;
+  border: 2px dashed var(--blood);
+  border-radius: 10px;
+  background: rgba(125, 22, 34, 0.24);
+  text-align: left;
+}
+.surgery-banner p { margin: 0.25rem 0; }
+.surgery-title { font-family: var(--font-display); font-size: 1.5rem; color: var(--blood); }
+.surgery-list { margin: 0.25rem 0 0.4rem; padding-left: 1.3rem; font-family: var(--font-mono); font-size: 0.92rem; overflow-wrap: anywhere; }
+.surgery-list:empty { display: none; }
+.surgery-incomplete { color: var(--amber); }
+.surgery-banner .btn { margin-top: 0.4rem; }
+
+/* ---------- evidence drawer ---------- */
+
+.drawer {
+  position: fixed;
+  top: 0; right: 0; bottom: 0;
+  z-index: 45;
+  width: min(32rem, 94vw);
+  overflow-y: auto;
+  padding: 1rem 1.25rem 1.5rem;
+  text-align: left;
+  font-size: 0.97rem;
+  background: linear-gradient(180deg, #1f1a21, #141116 60%);
+  border-left: 3px solid var(--blood-deep);
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.75);
+  animation: drawer-in 0.25s ease-out;
+}
+@keyframes drawer-in { from { transform: translateX(32px); opacity: 0; } }
+.drawer[data-kind="conflict"] { border-left-color: var(--blood); }
+.drawer[data-kind="vulnerable"] { border-left-color: var(--ichor); }
+.drawer[data-kind="vulnerable-unknown-severity"] { border-left-color: var(--ash); }
+.drawer[data-kind="unknown"] { border-left-style: dashed; border-left-color: var(--fog); }
+.drawer-head { position: relative; padding-right: 6.5rem; }
+.drawer-kicker { margin: 0; font-size: 0.8rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bone-dim); }
+.drawer-head h2 { font-size: 2rem; margin: 0.1rem 0 0.2rem; overflow-wrap: anywhere; }
+.drawer-status { margin: 0; font-weight: 600; }
+.drawer[data-kind="conflict"] .drawer-status { color: var(--blood); }
+.drawer[data-kind="vulnerable"] .drawer-status { color: var(--ichor); }
+.drawer[data-kind="vulnerable-unknown-severity"] .drawer-status { color: var(--ash); }
+.drawer[data-kind="unknown"] .drawer-status { color: var(--fog); }
+.drawer-close { position: absolute; top: 0; right: 0; }
+.drawer-lede { margin: 0.7rem 0 0; font-style: italic; }
+.drawer-actions { margin: 0.9rem 0 0; padding: 0.75rem; border: 1px solid var(--slab-edge); border-radius: 8px; background: rgba(0, 0, 0, 0.25); }
+.drawer-actions .hint { margin: 0.45rem 0 0; }
+.drawer-error { margin: 0.5rem 0 0; color: var(--amber); }
+.drawer-section { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid rgba(236, 228, 212, 0.12); }
+.drawer-section h3 { margin: 0 0 0.45rem; font-size: 1.3rem; color: var(--bone); }
+.drawer-section p { margin: 0.3rem 0; }
+.ev { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.2rem 0.7rem; margin: 0.4rem 0; font-size: 0.9rem; }
+.ev dt { color: var(--bone-dim); }
+.ev dd { margin: 0; overflow-wrap: anywhere; }
+.ev-url { font-family: var(--font-mono); font-size: 0.85rem; overflow-wrap: anywhere; }
+.ev-link { overflow-wrap: anywhere; }
+.ev-card { margin: 0.4rem 0; padding: 0.5rem 0.7rem; border-left: 3px solid var(--blood); background: rgba(125, 22, 34, 0.16); border-radius: 4px; }
+.ev-strong { font-weight: 600; font-family: var(--font-mono); font-size: 0.92rem; }
+.ev-warn { color: var(--amber); font-weight: 600; }
+.ev-calm { color: var(--bone); }
+.ev-note { color: var(--bone-dim); font-size: 0.9rem; }
+.ev-edges { margin: 0.2rem 0; padding-left: 1.2rem; font-family: var(--font-mono); font-size: 0.88rem; overflow-wrap: anywhere; }
+.ev-torn { color: var(--blood); }
+.findings { margin: 0.4rem 0; padding-left: 1.4rem; }
+.finding { margin: 0 0 0.6rem; }
+.finding p { margin: 0.15rem 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.badge { display: inline-block; padding: 0.02rem 0.5rem; border: 1px solid; border-radius: 4px; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; }
+.badge-critical { color: var(--blood); background: rgba(255, 122, 122, 0.12); }
+.badge-high { color: #ffa36b; background: rgba(255, 163, 107, 0.12); }
+.badge-moderate { color: var(--amber); background: rgba(255, 192, 92, 0.1); }
+.badge-low { color: var(--bone); background: rgba(236, 228, 212, 0.08); }
+.badge-unknown { color: var(--ash); border-style: dashed; }
+
+/* legend swatches for the what-if classes */
+.swatch.fr-removed { opacity: 0.5; border-style: dashed; background: rgba(236, 228, 212, 0.08); }
+.swatch.fr-impacted { border: 4px solid var(--blood); box-shadow: 0 0 10px var(--blood-glow); }
+.swatch.fr-orphaned { border: 3px dashed var(--amber); }
+.swatch.fr-dimmed { opacity: 0.35; background: #e9e1cf; }
+.swatch.fr-severed { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 4px dashed var(--blood); }
 
 /* ---------- footer ---------- */
 

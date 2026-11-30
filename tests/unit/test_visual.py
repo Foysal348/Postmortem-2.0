@@ -13,6 +13,10 @@ from app.visual import (
     node_classes,
     node_kind,
     node_marker,
+    surgery_edge_classes,
+    surgery_edge_kind,
+    surgery_node_classes,
+    surgery_node_kind,
 )
 
 SECTIONS = {
@@ -20,6 +24,7 @@ SECTIONS = {
     "markers": {"has-findings", "has-findings-unknown-severity"},
     "edges": {"normal", "conflict", "unknown"},
     "ecg": {"idle", "steady", "weak", "infected", "arrhythmia"},
+    "surgery": {"removed", "impacted", "orphaned", "bystander", "severed"},
 }
 
 
@@ -331,3 +336,82 @@ def test_more_urgent_status_breathes_faster():
 def test_unknown_severity_never_breathes_like_a_known_severity():
     nodes = VISUAL_LANGUAGE["nodes"]
     assert nodes["vulnerable-unknown-severity"]["breath_ms"] > nodes["vulnerable"]["breath_ms"]
+
+
+# --- force remove (what-if) ----------------------------------------------------
+
+# Shaped like the POST /api/patients/{id}/force-remove response for the demo patient.
+FORCE_REMOVE_URLLIB3 = {
+    "package": "urllib3",
+    "impacted": [{"package": "requests", "specifier": "<1.24,>=1.21.1", "evidence": {"source": "pypi-json"}}],
+    "remaining": ["certifi", "requests"],
+    "retained_shared": [],
+    "orphaned": [],
+    "incomplete": False,
+    "unknown_involved": [],
+    "label": "Hypothetical removal from the declared graph - not a resolver run",
+}
+
+
+def test_surgery_classes():
+    surgery = VISUAL_LANGUAGE["surgery"]
+    assert surgery["removed"]["classes"] == ["fr-removed"]
+    assert surgery["impacted"]["classes"] == ["fr-impacted"]
+    assert surgery["orphaned"]["classes"] == ["fr-orphaned"]
+    assert surgery["bystander"]["classes"] == ["fr-dimmed"]
+    assert surgery["severed"]["classes"] == ["fr-severed"]
+
+
+def test_surgery_legend_says_it_is_hypothetical():
+    assert "unchanged" in VISUAL_LANGUAGE["surgery"]["removed"]["legend"]
+    assert "hypothetical" in VISUAL_LANGUAGE["surgery"]["removed"]["label"].lower()
+
+
+def test_no_surgery_means_no_surgery_classes():
+    assert surgery_node_kind("urllib3", None) is None
+    assert surgery_node_kind("urllib3", {}) is None
+    assert surgery_node_kind("urllib3", {"package": None}) is None
+    assert surgery_node_classes("urllib3", None) == []
+    assert surgery_edge_kind(_edge(), None) is None
+    assert surgery_edge_classes(_edge(), None) == []
+
+
+def test_surgery_node_kinds_on_the_demo():
+    result = FORCE_REMOVE_URLLIB3
+    assert surgery_node_kind("urllib3", result) == "removed"
+    assert surgery_node_kind("requests", result) == "impacted"
+    assert surgery_node_kind("flask", result) == "bystander"
+    assert surgery_node_classes("requests", result) == ["fr-impacted"]
+    assert surgery_node_classes("flask", result) == ["fr-dimmed"]
+
+
+def test_orphaned_and_precedence():
+    result = {
+        "package": "p",
+        "impacted": [{"package": "both"}, {"package": "dep"}],
+        "orphaned": ["both", "lonely", "p"],
+    }
+    assert surgery_node_kind("p", result) == "removed"
+    assert surgery_node_kind("both", result) == "impacted"
+    assert surgery_node_kind("lonely", result) == "orphaned"
+    assert surgery_node_kind("other", result) == "bystander"
+
+
+def test_malformed_surgery_lists_are_ignored():
+    result = {"package": "p", "impacted": "requests", "orphaned": "lonely"}
+    assert surgery_node_kind("requests", result) == "bystander"
+    assert surgery_node_kind("lonely", result) == "bystander"
+    assert surgery_node_kind("x", {"package": "p", "impacted": [None, 3, {"package": 5}]}) == "bystander"
+
+
+def test_surgery_edge_kinds():
+    result = FORCE_REMOVE_URLLIB3
+    assert surgery_edge_kind(_edge(), result) == "severed"
+    assert surgery_edge_classes(_edge(), result) == ["fr-severed"]
+    outgoing = {"source": "urllib3", "target": "certifi"}
+    assert surgery_edge_kind(outgoing, result) == "removed"
+    self_loop = {"source": "urllib3", "target": "urllib3"}
+    assert surgery_edge_kind(self_loop, result) == "removed"
+    other = {"source": "flask", "target": "jinja2"}
+    assert surgery_edge_kind(other, result) == "bystander"
+    assert surgery_edge_classes(other, result) == ["fr-dimmed"]

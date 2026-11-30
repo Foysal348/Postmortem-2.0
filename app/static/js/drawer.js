@@ -1,0 +1,469 @@
+/*
+ * PostMortem 2.0 - evidence drawer and force remove (task 12.2 part 2b). Vanilla JS.
+ *
+ * Opens on "postmortem:organ-open" (graph.js: click an organ, or activate its button
+ * in the organ list). Shows the evidence behind one package straight from the GET
+ * /api/patients/{id} payload: version, requested spec, status, Unknown reason,
+ * conflicts with their source, OSV findings with severity and osv.dev links, and the
+ * metadata evidence (source, url, fetched_at).
+ *
+ * The drawer is a non-modal dialog: focus moves to its title on open; Esc or the
+ * close button closes it and returns focus to the button that opened it.
+ *
+ * "Force remove (hypothetical)" calls POST /api/patients/{id}/force-remove and hands
+ * the response to window.PostMortem.graph.applySurgery. Nothing changes on the server
+ * or in the manifest; "Restore" clears the what-if view.
+ *
+ * Security: every string here is untrusted (upload, PyPI, OSV). Text goes in with
+ * textContent / Element.append(string) only. Only https: URLs become links, and
+ * links open with rel="noopener noreferrer".
+ */
+(function () {
+  "use strict";
+
+  var V = window.PostMortemVisual;
+  var PM = window.PostMortem;
+  var VL = PM.visualLanguage;
+
+  var NO_RECORD = "No known OSV records found \u2014 no OSV record does not mean safe";
+  var NOT_PROOF = "Known OSV finding \u2014 not proof of exploitability";
+  var UNKNOWN_NO_EVIDENCE = "Unknown: no evidence";
+  var FORCE_LABEL = "Force remove (hypothetical)";
+  var OSV_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+  var SEVERITY_RANK = ["CRITICAL", "HIGH", "MODERATE", "LOW"];
+  var SEVERITY_SOURCE_TEXT = {
+    "database_specific.severity": "from the record's database_specific.severity",
+    "cvss": "computed from its CVSS v3 vector",
+    "none": "the record gives no usable severity"
+  };
+  var LEDE = {
+    "conflict": "A torn artery runs through this organ. Read the conflict below, then click \u201c" +
+      FORCE_LABEL + "\u201d to see who would bleed.",
+    "vulnerable": "Infected: known OSV records match this exact version. Read them below; a known " +
+      "finding is not proof of exploitability.",
+    "vulnerable-unknown-severity": "Infected, but the records give no severity, so it is never ranked " +
+      "as critical. Read them below before you judge.",
+    "unknown": "Fog. The evidence is missing, so this organ cannot be judged healthy or sick. " +
+      "The reason is below.",
+    "healthy": "Pale and quiet: no conflict and no known OSV record, which is not a guarantee. " +
+      "Click \u201c" + FORCE_LABEL + "\u201d to see who leans on it."
+  };
+
+  var openId = null;
+  var opener = null;
+  var surgery = null;
+  var busy = false;
+
+  function $(id) { return document.getElementById(id); }
+  function quoted(label) { return "\u201c" + label + "\u201d"; }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+
+  // A paragraph from strings and nodes; strings become text nodes, never HTML.
+  function line(className) {
+    var p = el("p", className);
+    for (var i = 1; i < arguments.length; i += 1) {
+      var part = arguments[i];
+      if (part === null || part === undefined) continue;
+      p.append(part instanceof Node ? part : String(part));
+    }
+    return p;
+  }
+
+  function section(title) {
+    var s = el("section", "drawer-section");
+    s.append(el("h3", null, title));
+    return s;
+  }
+
+  function httpsLink(url, text) {
+    var parsed = null;
+    if (typeof url === "string" && url) {
+      try { parsed = new URL(url); } catch (err) { parsed = null; }
+    }
+    if (parsed && parsed.protocol === "https:") {
+      var a = el("a", "ev-link", text || parsed.href);
+      a.href = parsed.href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      return a;
+    }
+    return el("span", "ev-url", url ? String(url) : "no URL recorded");
+  }
+
+  function osvLink(id) {
+    if (typeof id === "string" && OSV_ID.test(id)) {
+      return httpsLink("https://osv.dev/vulnerability/" + encodeURIComponent(id), id);
+    }
+    return el("span", "ev-url", String(id));
+  }
+
+  function rows(pairs) {
+    var dl = el("dl", "ev");
+    pairs.forEach(function (pair) {
+      dl.append(el("dt", null, pair[0]));
+      var dd = el("dd");
+      dd.append(pair[1] instanceof Node ? pair[1] : String(pair[1]));
+      dl.append(dd);
+    });
+    return dl;
+  }
+
+  function evidenceRows(ev) {
+    if (!ev || typeof ev !== "object") return rows([["Evidence", "none recorded"]]);
+    return rows([
+      ["Source", ev.source || "unknown"],
+      ["URL", ev.url ? httpsLink(ev.url) : "none recorded"],
+      ["Fetched at", ev.fetched_at || "not recorded"]
+    ]);
+  }
+
+  function findNode(payload, id) {
+    var nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
+    for (var i = 0; i < nodes.length; i += 1) if (nodes[i] && nodes[i].id === id) return nodes[i];
+    return null;
+  }
+
+  function specText(spec) { return spec ? spec : "(any version)"; }
+
+  // ---------- drawer sections ----------
+
+  function requestedText(node, requirements) {
+    var req = (requirements || []).filter(function (r) { return r && r.canonical_name === node.id; })[0];
+    if (req) {
+      var extras = Array.isArray(req.extras) && req.extras.length ? "[" + req.extras.join(",") + "]" : "";
+      var text = node.id + extras + (req.specifier || "");
+      if (req.marker) text += "; " + req.marker;
+      return text + " (listed in your manifest)";
+    }
+    if (node.is_root) return node.id + (node.requested_spec || "") + " (listed in your manifest)";
+    return "Not in your manifest. Another package declares it" +
+      (node.requested_spec ? " as " + node.id + " " + node.requested_spec : "") + ".";
+  }
+
+  function statusLine(node, vulns) {
+    var kind = V.nodeKind(node, vulns);
+    var marker = V.nodeMarker(node, vulns);
+    var text = VL.nodes[kind].glyph + " " + (kind === "unknown" ? UNKNOWN_NO_EVIDENCE : VL.nodes[kind].label);
+    if (marker !== null) text += " \u00b7 " + VL.markers[marker].label;
+    return text;
+  }
+
+  function chartSection(node, vulns, requirements) {
+    var s = section("The chart");
+    var meta = node.metadata || {};
+    s.append(rows([
+      ["Version", node.version ? node.version : "unpinned (no exact == pin)"],
+      ["Requested", requestedText(node, requirements)],
+      ["Status", statusLine(node, vulns)],
+      ["Metadata", meta.status === "recovered" ? "recovered" :
+        "not recovered" + (meta.reason ? ": " + meta.reason : "")]
+    ]));
+    return s;
+  }
+
+  function fogSection(node) {
+    var s = section("Fog report");
+    s.append(line("ev-warn", UNKNOWN_NO_EVIDENCE + "."));
+    s.append(line(null, "Reason: ", node.unknown_reason || "no reason was recorded."));
+    s.append(line("ev-note", "An Unknown organ is never counted as healthy. Its own requirements " +
+      "may be missing from the graph."));
+    return s;
+  }
+
+  function conflictSection(conflicts, id) {
+    var s = section("Torn arteries");
+    conflicts.forEach(function (c) {
+      var card = el("div", "ev-card");
+      card.append(line("ev-strong", c.requirer + " requires " + c.required + " " + specText(c.specifier)));
+      card.append(line(null, "The manifest pins " + c.required + " " + c.pinned_version +
+        ", which that specifier excludes."));
+      card.append(evidenceRows(c.evidence));
+      s.append(card);
+    });
+    s.append(line("ev-note", id === conflicts[0].required
+      ? "Next: loosen this pin or change the requirer's version, then upload the edited manifest."
+      : "Next: change this package's version or the pin it disagrees with, then upload the edited manifest."));
+    return s;
+  }
+
+  function rankOf(label) {
+    var i = SEVERITY_RANK.indexOf(label);
+    return i === -1 ? SEVERITY_RANK.length : i;
+  }
+
+  function badge(label) {
+    var known = SEVERITY_RANK.indexOf(label) !== -1;
+    return el("span", "badge badge-" + (known ? label.toLowerCase() : "unknown"), label || "severity unknown");
+  }
+
+  function osvSection(node, vulns) {
+    var s = section("OSV records");
+    var entry = V.own(vulns, node.id);
+    if (!entry || entry.is_unknown) {
+      var reason = (entry && entry.unknown_reason) || (node.osv && node.osv.reason) || "no reason recorded";
+      s.append(line("ev-warn", "OSV could not be checked for this organ: " + reason + "."));
+      s.append(line(null, UNKNOWN_NO_EVIDENCE + " about known vulnerabilities. This is not the same as " +
+        "having no record."));
+      return s;
+    }
+    var findings = Array.isArray(entry.findings) ? entry.findings.slice() : [];
+    if (findings.length === 0) {
+      s.append(line("ev-calm", NO_RECORD + "."));
+      if (entry.evidence) s.append(evidenceRows(entry.evidence));
+      return s;
+    }
+    s.append(line(null, plural(Number(entry.raw_count || 0), "OSV record matches", "OSV records match") +
+      " this exact version; " + plural(Number(entry.dedup_count || findings.length), "finding", "findings") +
+      " after merging aliases (one vulnerability can appear as GHSA, PYSEC and CVE ids)."));
+    s.append(line("ev-note", NOT_PROOF + "."));
+
+    findings.sort(function (a, b) { return rankOf(a.severity_label) - rankOf(b.severity_label); });
+    var list = el("ol", "findings");
+    findings.forEach(function (f) {
+      var li = el("li", "finding");
+      li.append(line("finding-head", badge(f.severity_label), " ",
+        SEVERITY_SOURCE_TEXT[f.severity_source] || "source not recorded"));
+      var ids = line("finding-ids", "Ids: ");
+      (Array.isArray(f.ids) ? f.ids : []).forEach(function (id, i) {
+        if (i > 0) ids.append(", ");
+        ids.append(osvLink(id));
+      });
+      li.append(ids);
+      (Array.isArray(f.advisories) ? f.advisories : []).forEach(function (a) {
+        var ev = a.evidence || {};
+        li.append(line("finding-record", "Record ", osvLink(a.id),
+          a.modified_at ? ", modified " + a.modified_at : "",
+          ". Fetched from ", httpsLink(ev.url, "the OSV API"),
+          ev.fetched_at ? " at " + ev.fetched_at : "", "."));
+      });
+      list.append(li);
+    });
+    s.append(list);
+    return s;
+  }
+
+  function edgeSection(title, edges, describe, empty) {
+    var s = section(title);
+    if (edges.length === 0) {
+      s.append(line("ev-note", empty));
+      return s;
+    }
+    var list = el("ul", "ev-edges");
+    edges.forEach(function (e) {
+      var li = el("li", null, describe(e) + (e.marker ? " (only when " + e.marker + ")" : ""));
+      if (e.conflict === true) li.className = "ev-torn";
+      list.append(li);
+    });
+    s.append(list);
+    return s;
+  }
+
+  function evidenceSection(node) {
+    var s = section("Metadata evidence");
+    s.append(line("ev-note", "Where this organ's requirements came from."));
+    s.append(evidenceRows(node.evidence));
+    return s;
+  }
+
+  // ---------- open / close ----------
+
+  function render(node, cur) {
+    var payload = cur.payload;
+    var vulns = payload.vulnerabilities || {};
+    var kind = V.nodeKind(node, vulns);
+    var edges = Array.isArray(payload.edges) ? payload.edges : [];
+    var conflicts = (Array.isArray(payload.conflicts) ? payload.conflicts : []).filter(function (c) {
+      return c && (c.requirer === node.id || c.required === node.id);
+    });
+
+    $("drawer").setAttribute("data-kind", kind);
+    $("drawer-title").textContent = node.id + (node.version ? " " + node.version : "");
+    $("drawer-status").textContent = statusLine(node, vulns);
+    $("drawer-lede").textContent = LEDE[kind];
+
+    var body = $("drawer-body");
+    body.replaceChildren();
+    body.append(chartSection(node, vulns, cur.requirements));
+    if (kind === "unknown") body.append(fogSection(node));
+    if (conflicts.length) body.append(conflictSection(conflicts, node.id));
+    body.append(osvSection(node, vulns));
+    body.append(edgeSection("Declared by",
+      edges.filter(function (e) { return e && e.target === node.id; }),
+      function (e) { return e.source + " needs " + node.id + " " + specText(e.specifier); },
+      "No package in this graph declares it. It is listed in your manifest directly."));
+    body.append(edgeSection("Declares",
+      edges.filter(function (e) { return e && e.source === node.id; }),
+      function (e) { return "needs " + e.target + " " + specText(e.specifier); },
+      kind === "unknown"
+        ? "Nothing is known: its metadata could not be recovered."
+        : "No requirements apply to " + (payload.target_environment_label || "the target environment") + "."));
+    body.append(evidenceSection(node));
+  }
+
+  function resetForceButton() {
+    busy = false;
+    $("force-remove").disabled = false;
+    $("force-remove").textContent = FORCE_LABEL;
+    $("force-remove-error").hidden = true;
+  }
+
+  function openDrawer(id, from) {
+    var cur = PM.current;
+    if (!cur) return;
+    var node = findNode(cur.payload, id);
+    if (!node) return;
+    openId = id;
+    opener = from || opener;
+    render(node, cur);
+    resetForceButton();
+    $("drawer").hidden = false;
+    $("drawer").scrollTop = 0;
+    $("drawer-title").focus();
+  }
+
+  function closeDrawer(returnFocus) {
+    var drawer = $("drawer");
+    if (drawer.hidden) return;
+    drawer.hidden = true;
+    var target = opener;
+    opener = null;
+    openId = null;
+    if (returnFocus !== false && target && target.isConnected) target.focus();
+  }
+
+  // ---------- force remove ----------
+
+  function failForce(text) {
+    busy = false;
+    $("force-remove").disabled = false;
+    $("force-remove").textContent = FORCE_LABEL;
+    $("force-remove-error").hidden = false;
+    $("force-remove-error").textContent = text;
+  }
+
+  async function forceRemove() {
+    var cur = PM.current;
+    if (busy || !openId || !cur) return;
+    var target = openId;
+    busy = true;
+    $("force-remove").disabled = true;
+    $("force-remove").textContent = "Sharpening the scalpel\u2026";
+    $("force-remove-error").hidden = true;
+
+    var res;
+    var body = null;
+    try {
+      res = await fetch("/api/patients/" + encodeURIComponent(cur.patientId) + "/force-remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ package: target })
+      });
+      try { body = await res.json(); } catch (err) { body = null; }
+    } catch (err) {
+      failForce("The scalpel slipped: the server did not answer. Check that it is running, then click " +
+        quoted(FORCE_LABEL) + " again.");
+      return;
+    }
+    if (res.status === 404) {
+      failForce("The server no longer knows this patient (it may have restarted). Click " +
+        quoted("Bring a different patient") + " and summon it again.");
+      return;
+    }
+    if (!res.ok || !body || typeof body.package !== "string") {
+      failForce("The server answered with HTTP " + res.status + " instead of a surgery plan. Click " +
+        quoted(FORCE_LABEL) + " to try again.");
+      return;
+    }
+    resetForceButton();
+    applySurgery(body);
+  }
+
+  function names(list) { return list.length ? list.join(", ") : ""; }
+
+  function applySurgery(result) {
+    surgery = result;
+    PM.graph.applySurgery(result);
+
+    var p = result.package;
+    var impacted = Array.isArray(result.impacted) ? result.impacted : [];
+    var orphaned = Array.isArray(result.orphaned) ? result.orphaned : [];
+    var retained = Array.isArray(result.retained_shared) ? result.retained_shared : [];
+    var unknown = Array.isArray(result.unknown_involved) ? result.unknown_involved : [];
+
+    $("surgery-text").textContent = impacted.length === 0
+      ? p + " is cut out on paper. No package in this graph declares it, so no dependent bleeds."
+      : p + " is cut out on paper. " + (impacted.length === 1 ? "1 dependent declares" : impacted.length +
+        " dependents declare") + " it and would bleed:";
+    var list = $("surgery-impacted");
+    list.replaceChildren();
+    impacted.forEach(function (d) {
+      list.append(el("li", null, d.package + " needs " + p + " " + specText(d.specifier)));
+    });
+
+    var extra = [];
+    if (orphaned.length) extra.push("Orphaned (no other listed package reaches them): " + names(orphaned) + ".");
+    if (retained.length) extra.push("Still held by other packages: " + names(retained) + ".");
+    $("surgery-extra").textContent = extra.join(" ");
+    $("surgery-extra").hidden = extra.length === 0;
+
+    var incomplete = $("surgery-incomplete");
+    incomplete.hidden = result.incomplete !== true;
+    incomplete.textContent = result.incomplete === true
+      ? "Impact incomplete \u2014 unknown fog in: " + (names(unknown) || "unlisted organs") +
+        ". Their own requirements are not known, so the real impact may be larger."
+      : "";
+
+    $("surgery-next").textContent = "Click " + quoted("Restore") + " to stitch " + p +
+      " back in, or open another organ to examine it.";
+    $("surgery-banner").hidden = false;
+
+    closeDrawer(false);
+    $("surgery-title").focus();
+    PM.announce("Hypothetical removal of " + p + ": " + plural(impacted.length, "dependent", "dependents") +
+      " would bleed" + (result.incomplete === true ? ", impact incomplete" : "") +
+      ". Not a resolver run. Click Restore to undo.");
+  }
+
+  function restore(quiet) {
+    if (!surgery) return;
+    var p = surgery.package;
+    surgery = null;
+    PM.graph.clearSurgery();
+    $("surgery-banner").hidden = true;
+    if (quiet === true) return;
+    PM.announce(p + " is stitched back in. The patient is as it was; nothing changed on the server.");
+    PM.graph.focusOrgan(p);
+  }
+
+  // ---------- wiring ----------
+
+  $("drawer-close").addEventListener("click", function () { closeDrawer(); });
+  $("force-remove").addEventListener("click", forceRemove);
+  $("surgery-restore").addEventListener("click", function () { restore(); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$("drawer").hidden) {
+      e.preventDefault();
+      closeDrawer();
+    }
+  });
+
+  document.addEventListener("postmortem:organ-open", function (evt) {
+    var d = evt.detail || {};
+    if (typeof d.id === "string") openDrawer(d.id, d.opener || null);
+  });
+
+  function forget() {
+    restore(true);
+    closeDrawer(false);
+  }
+  document.addEventListener("postmortem:patient-loaded", forget);
+  document.addEventListener("postmortem:patient-cleared", forget);
+})();
