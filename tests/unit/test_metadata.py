@@ -54,17 +54,16 @@ def pypi_json_requests():
                 "urllib3<1.24,>=1.21.1",
             ],
         },
-        "releases": {
-            "2.19.0": [
-                {"filename": "requests-2.19.0.tar.gz", "packagetype": "sdist"},
-                {"filename": "requests-2.19.0-py2.py3-none-any.whl", "packagetype": "bdist_wheel"},
-            ],
-        },
-        "files": [
-            {"filename": "requests-2.19.0.tar.gz", "url": "https://files.pythonhosted.org/..."},
+        "urls": [
+            {
+                "filename": "requests-2.19.0.tar.gz",
+                "url": "https://files.pythonhosted.org/packages/.../requests-2.19.0.tar.gz",
+                "packagetype": "sdist",
+            },
             {
                 "filename": "requests-2.19.0-py2.py3-none-any.whl",
-                "url": "https://files.pythonhosted.org/requests-2.19.0-py2.py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/packages/.../requests-2.19.0-py2.py3-none-any.whl",
+                "packagetype": "bdist_wheel",
             },
         ],
     }
@@ -79,17 +78,16 @@ def pypi_json_flask_empty():
             "version": "0.12.2",
             "requires_dist": [],
         },
-        "releases": {
-            "0.12.2": [
-                {"filename": "flask-0.12.2.tar.gz", "packagetype": "sdist"},
-                {"filename": "flask-0.12.2-py2.py3-none-any.whl", "packagetype": "bdist_wheel"},
-            ],
-        },
-        "files": [
-            {"filename": "flask-0.12.2.tar.gz", "url": "https://files.pythonhosted.org/..."},
+        "urls": [
+            {
+                "filename": "flask-0.12.2.tar.gz",
+                "url": "https://files.pythonhosted.org/packages/.../flask-0.12.2.tar.gz",
+                "packagetype": "sdist",
+            },
             {
                 "filename": "flask-0.12.2-py2.py3-none-any.whl",
-                "url": "https://files.pythonhosted.org/flask-0.12.2-py2.py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/packages/.../flask-0.12.2-py2.py3-none-any.whl",
+                "packagetype": "bdist_wheel",
             },
         ],
     }
@@ -231,11 +229,11 @@ class TestStage1PyPIJSON:
                 "version": "0.12.2",  # Pinned
                 "requires_dist": [],  # Empty in pinned version
             },
-            "releases": {"0.12.2": []},
-            "files": [
+            "urls": [
                 {
                     "filename": "flask-0.12.2-py2.py3-none-any.whl",
                     "url": "https://files.pythonhosted.org/flask-0.12.2-py2.py3-none-any.whl",
+                    "packagetype": "bdist_wheel",
                 },
             ],
         }
@@ -431,23 +429,7 @@ class TestStage2WheelMetadata:
             line_number=0,
         )
 
-        # Create PyPI response with empty requires_dist (triggers Stage 2)
-        pypi_response = {
-            "info": {
-                "name": "flask",
-                "version": "0.12.2",
-                "requires_dist": [],
-            },
-            "releases": {"0.12.2": []},
-            "files": [
-                {
-                    "filename": "flask-0.12.2-py2.py3-none-any.whl",
-                    "url": "https://files.pythonhosted.org/flask-0.12.2-py2.py3-none-any.whl",
-                },
-            ],
-        }
-
-        # Create wheel bytes with METADATA
+        # Prepare a wheel with METADATA
         wheel_bytes = _create_wheel_bytes(
             "flask",
             "0.12.2",
@@ -460,6 +442,21 @@ class TestStage2WheelMetadata:
                 "Requires-Dist: click (>=5.1); python_version >= '2.7'",
             ],
         )
+
+        pypi_response = {
+            "info": {
+                "name": "flask",
+                "version": "0.12.2",
+                "requires_dist": [],
+            },
+            "urls": [
+                {
+                    "filename": "flask-0.12.2-py2.py3-none-any.whl",
+                    "url": "https://files.pythonhosted.org/packages/.../flask-0.12.2-py2.py3-none-any.whl",
+                    "packagetype": "bdist_wheel",
+                },
+            ],
+        }
 
         mock_client = AsyncMock(spec=httpx.AsyncClient)
 
@@ -505,18 +502,18 @@ class TestStage2WheelMetadata:
             line_number=0,
         )
 
-        # Create PyPI response with no wheel files
+        # Create PyPI response with no wheel files (only sdist)
         pypi_response = {
             "info": {
                 "name": "sdist-only-pkg",
                 "version": "1.0.0",
                 "requires_dist": [],
             },
-            "releases": {"1.0.0": []},
-            "files": [
+            "urls": [
                 {
                     "filename": "sdist-only-pkg-1.0.0.tar.gz",
                     "url": "https://files.pythonhosted.org/sdist-only-pkg-1.0.0.tar.gz",
+                    "packagetype": "sdist",
                 },
             ],
         }
@@ -676,11 +673,11 @@ class TestEvidenceTracking:
 
         pypi_response = {
             "info": {"name": "flask", "version": "0.12.2", "requires_dist": []},
-            "releases": {"0.12.2": []},
-            "files": [
+            "urls": [
                 {
                     "filename": "flask-0.12.2-py2.py3-none-any.whl",
                     "url": "https://files.pythonhosted.org/flask-0.12.2-py2.py3-none-any.whl",
+                    "packagetype": "bdist_wheel",
                 },
             ],
         }

@@ -307,19 +307,36 @@ async def _stage2_wheel_metadata(
         response.raise_for_status()
         release_data = response.json()
 
-        # Find .whl files in the files list
-        files = release_data.get("files", [])
-        wheel_files = [f for f in files if f["filename"].endswith(".whl")]
-
-        if not wheel_files:
-            # No wheel found
+        # Find .whl files in the urls list (prefer bdist_wheel over sdist)
+        urls = release_data.get("urls", [])
+        
+        if not urls:
+            # No files found
+            return None
+        
+        # First, try to find a wheel (bdist_wheel)
+        wheel_file = None
+        for item in urls:
+            if item.get("packagetype") == "bdist_wheel":
+                wheel_file = item
+                break
+        
+        # If no wheel found, try first sdist as fallback
+        if not wheel_file:
+            for item in urls:
+                if item.get("packagetype") == "sdist":
+                    wheel_file = item
+                    break
+        
+        if not wheel_file:
+            # No wheel or sdist found
             return None
 
-        # Download the first wheel (usually py3-none-any.whl)
-        wheel_file = wheel_files[0]
+        # Extract URL and filename
         wheel_url = wheel_file.get("url")
+        wheel_filename = wheel_file.get("filename")
 
-        if not wheel_url:
+        if not wheel_url or not wheel_filename:
             return None
 
         # Download wheel
