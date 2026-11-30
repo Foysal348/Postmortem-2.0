@@ -423,8 +423,21 @@ async def test_not_found_routes(api):
     assert (await client.post(f"/api/patients/{pid}/force-remove", json={"package": ""})).status_code == 422
 
 
-async def test_index_placeholder(api):
+async def test_api_index(api):
+    client, _ = api
+    res = await client.get("/api")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "PostMortem 2.0"
+    assert body["target_environment"] == "CPython 3.12, Linux x86_64"
+    assert "GET /api/patients/{id}" in body["endpoints"]
+
+
+async def test_index_serves_the_page(api):
     client, _ = api
     res = await client.get("/")
     assert res.status_code == 200
-    assert res.json()["target_environment"] == "CPython 3.12, Linux x86_64"
+    assert res.headers["content-type"].startswith("text/html")
+    assert "<h1>PostMortem 2.0</h1>" in res.text
+    assert "CPython 3.12, Linux x86_64" in res.text
+    assert 'href="/api"' in res.text

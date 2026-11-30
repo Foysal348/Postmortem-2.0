@@ -196,7 +196,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - In-memory patient store maps `patient_id -> DeclaredGraph` for session life only (no persistence)
     - _Requirements: R1.1–R1.6 (via validate), R2.1–R2.11 (via metadata), R3.1–R3.3, R4.1–R4.2, R5.1–R5.6, R6.1–R6.3_
 
-  - [~] 12.2 Implement Cytoscape.js graph rendering with data-driven visual classes and evidence drawer
+  - [ ] 12.2 Implement Cytoscape.js graph rendering with data-driven visual classes and evidence drawer
     - Server-rendered HTML (Jinja2) with Cytoscape.js graph; no SPA framework
     - R9.1: map node status to CSS classes per the Visual Language table — `node-healthy` (calm pale organ), `node-conflict` (red artery), `node-vuln` (green infection glow, pulse speed from severity; unknown severity = grey, never "critical"), `node-unknown` (fog/mist, label "Unknown: no evidence")
     - R9.1: map edge types — `edge-conflict` (torn red artery), `edge-unknown` (dotted amber); overall state as heartbeat monitor
