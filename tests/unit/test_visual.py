@@ -308,3 +308,26 @@ def test_ecg_arrhythmia_wins_over_everything():
 def test_ecg_arrhythmia_from_conflict_list_alone():
     payload = _payload(_node("a"), conflicts=[{"requirer": "a", "required": "b"}])
     assert ecg_state(payload) == "arrhythmia"
+
+# --- breathing periods (graph motion encodes status) ---------------------------
+
+
+def test_every_node_kind_has_a_breathing_period():
+    for kind, entry in VISUAL_LANGUAGE["nodes"].items():
+        assert isinstance(entry["breath_ms"], int) and entry["breath_ms"] >= 0, kind
+
+
+def test_unknown_drifts_instead_of_breathing():
+    assert VISUAL_LANGUAGE["nodes"]["unknown"]["breath_ms"] == 0
+    for kind in ("healthy", "vulnerable", "vulnerable-unknown-severity", "conflict"):
+        assert VISUAL_LANGUAGE["nodes"][kind]["breath_ms"] > 0, kind
+
+
+def test_more_urgent_status_breathes_faster():
+    nodes = VISUAL_LANGUAGE["nodes"]
+    assert nodes["conflict"]["breath_ms"] < nodes["vulnerable"]["breath_ms"] < nodes["healthy"]["breath_ms"]
+
+
+def test_unknown_severity_never_breathes_like_a_known_severity():
+    nodes = VISUAL_LANGUAGE["nodes"]
+    assert nodes["vulnerable-unknown-severity"]["breath_ms"] > nodes["vulnerable"]["breath_ms"]

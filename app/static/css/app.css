@@ -284,16 +284,84 @@ strong { font-weight: 600; }
 .elapsed { color: var(--bone-dim); font-size: 0.95rem; }
 #elapsed { font-family: var(--font-mono); color: var(--bone); }
 
-/* ---------- patient view (graph arrives in part 2) ---------- */
+/* ---------- patient view: organ map + organ list ---------- */
 
-.graph-label { color: var(--bone-dim); font-style: italic; margin: 0 auto 1rem; max-width: 42rem; }
-.graph-stage {
-  display: grid; place-items: center;
-  min-height: 300px; margin: 0 auto; padding: 1.5rem;
-  border: 1px dashed var(--slab-edge); border-radius: var(--radius);
-  background: repeating-linear-gradient(135deg, rgba(236, 228, 212, 0.025) 0 10px, transparent 10px 20px);
+.screen.patient-view { max-width: none; padding: 1.5rem 1.25rem 1.25rem; }
+.graph-label { color: var(--bone-dim); font-style: italic; margin: 0 auto 1rem; max-width: 46rem; }
+
+.autopsy-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem);
+  gap: 1rem;
+  align-items: start;
+  text-align: left;
 }
-.graph-placeholder { max-width: 30rem; color: var(--bone-dim); }
+.graph-wrap { min-width: 0; }
+.graph-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-bottom: 0.5rem; }
+.btn-small { padding: 0.35rem 0.8rem; font-size: 0.92rem; }
+.graph-stage {
+  position: relative;
+  height: clamp(420px, 62vh, 820px);
+  overflow: hidden;
+  border: 1px solid var(--slab-edge); border-radius: var(--radius);
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 40%, rgba(255, 220, 170, 0.06), transparent 70%),
+    #141117;
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.6);
+}
+.graph-fallback { margin: 0; padding: 2rem; color: var(--amber); }
+.graph-hint { margin: 0.45rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
+
+.organ-panel {
+  max-height: calc(clamp(420px, 62vh, 820px) + 2.6rem);
+  overflow: auto;
+  padding: 0.75rem;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--slab-edge); border-radius: var(--radius);
+}
+.organ-panel h3 { margin: 0 0 0.25rem; color: var(--bone); }
+.organ-count { font-family: var(--font-body); font-size: 0.95rem; color: var(--bone-dim); }
+.organ-list-hint { margin: 0 0 0.6rem; font-size: 0.85rem; color: var(--bone-dim); }
+.organ-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.organ {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+  grid-template-areas: "glyph name version" "glyph status status";
+  gap: 0.05rem 0.5rem;
+  align-items: baseline;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  font: inherit; font-size: 0.92rem;
+  color: var(--bone);
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid var(--slab-edge);
+  border-left: 4px solid var(--bone-dim);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.organ:hover { background: rgba(236, 228, 212, 0.07); }
+.organ[aria-pressed="true"] { border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); background: rgba(255, 217, 138, 0.08); }
+.organ-glyph { grid-area: glyph; text-align: center; }
+.organ-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
+.organ-version { grid-area: version; font-family: var(--font-mono); font-size: 0.85rem; color: var(--bone-dim); }
+.organ-status { grid-area: status; font-size: 0.85rem; color: var(--bone-dim); overflow-wrap: anywhere; }
+.organ[data-kind="conflict"] { border-left-color: var(--blood); }
+.organ[data-kind="conflict"] .organ-glyph { color: var(--blood); }
+.organ[data-kind="vulnerable"] { border-left-color: var(--ichor); }
+.organ[data-kind="vulnerable"] .organ-glyph { color: var(--ichor); }
+.organ[data-kind="vulnerable-unknown-severity"] { border-left-color: var(--ash); }
+.organ[data-kind="vulnerable-unknown-severity"] .organ-glyph { color: var(--ash); }
+.organ[data-kind="unknown"] { border-left-style: dashed; border-left-color: var(--fog); }
+.organ[data-kind="unknown"] .organ-glyph { color: var(--fog); }
+.organ[data-marker] .organ-name::after { content: " \2623"; color: var(--ichor); font-weight: 400; }
+.organ[data-marker="has-findings-unknown-severity"] .organ-name::after { color: var(--ash); }
+
+@media (max-width: 1250px) {
+  .autopsy-layout { grid-template-columns: 1fr; }
+  .organ-panel { max-height: none; }
+  .organ-list { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+}
 .summary { margin: 1rem auto 0; max-width: 42rem; }
 .refused { margin: 1rem auto 0; max-width: 42rem; text-align: left; }
 .refused summary { cursor: pointer; color: var(--amber); }

@@ -6,13 +6,16 @@
  * createElement; it never parses strings as HTML.
  *
  * The visual language comes from app/visual.py, embedded in the page as JSON
- * (#visual-language). nodeKind/ecgStateFor below mirror visual.py's node_kind and
- * ecg_state; class names are always read from that table, never typed here.
+ * (#visual-language). The rules (node kind, heart monitor state) come from
+ * static/js/visual.js, which mirrors visual.py; class names are always read from
+ * that table, never typed here.
  *
  * Hook for part 2 (graph + drawer): when a patient's graph payload has loaded, this
  * file sets window.PostMortem.current and dispatches on document:
  *   "postmortem:patient-loaded"  detail = {patientId, patientName, payload,
  *                                          requirements, errors}
+ * and "postmortem:patient-cleared" when the user goes back to the cold slab.
+ * window.PostMortem.announce(text) speaks through the page's aria-live region.
  * The POST /api/patients response (requirements, errors) is also kept in
  * sessionStorage under "postmortem:patient:<id>".
  */
@@ -23,7 +26,6 @@
   var GRAPH_TIMEOUT_MS = 150000;
   var DEMO_NAME = "Demo patient \u00b7 legacy_flask_requests.txt";
   var STATUS_ORDER = ["conflict", "vulnerable", "unknown", "healthy"];
-  var SEVERITY_UNKNOWN = "severity unknown";
   var LOADING_LINES = [
     "Exhuming metadata from PyPI\u2026",
     "Reading wheel METADATA by candlelight\u2026",
@@ -47,35 +49,11 @@
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
   function quoted(label) { return "\u201c" + label + "\u201d"; }
 
-  // ---------- mirrors of app/visual.py ----------
+  // ---------- rules from app/visual.py (mirrored in static/js/visual.js) ----------
 
-  function hasFindings(node) {
-    var count = node.finding_count;
-    return node.vulnerable === true || (Number.isInteger(count) && count > 0);
-  }
-
-  function nodeKind(node, vulnerabilities) {
-    var status = node.status;
-    if (status === "vulnerable") {
-      var entry = (vulnerabilities || {})[node.id] || {};
-      var known = (entry.findings || []).some(function (f) {
-        return f.severity_label && f.severity_label !== SEVERITY_UNKNOWN;
-      });
-      return known ? "vulnerable" : "vulnerable-unknown-severity";
-    }
-    if (status === "healthy" || status === "conflict" || status === "unknown") return status;
-    return "unknown";
-  }
-
-  function ecgStateFor(payload) {
-    if (!payload || Object.keys(payload).length === 0) return "idle";
-    var nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
-    var conflicts = Array.isArray(payload.conflicts) ? payload.conflicts : [];
-    if (conflicts.length > 0 || nodes.some(function (n) { return n.status === "conflict"; })) return "arrhythmia";
-    if (nodes.some(function (n) { return hasFindings(n) || n.status === "vulnerable"; })) return "infected";
-    if (nodes.length === 0 || nodes.some(function (n) { return n.status !== "healthy"; })) return "weak";
-    return "steady";
-  }
+  var V = window.PostMortemVisual;
+  var hasFindings = V.hasFindings;
+  var ecgStateFor = V.ecgState;
 
   // ---------- heart monitor ----------
 
@@ -405,6 +383,7 @@
   function reset() {
     state = { patientId: null, patientName: null, requirements: [], errors: [], payload: null };
     window.PostMortem.current = null;
+    document.dispatchEvent(new CustomEvent("postmortem:patient-cleared"));
     renderChips(null);
     setEcg("idle", null);
     setText($("patient-name"), "No patient on the slab");
@@ -465,9 +444,10 @@
 
   window.PostMortem = {
     visualLanguage: VL,
-    nodeKind: nodeKind,
+    nodeKind: V.nodeKind,
     ecgStateFor: ecgStateFor,
     reducedMotion: reducedMotion,
+    announce: announce,
     current: null
   };
 

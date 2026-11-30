@@ -10,7 +10,10 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pirata+One&amp;family=Spectral:ital,wght@0,400;0,600;1,400&amp;display=swap">
   <link rel="stylesheet" href="/static/css/app.css">
   <script id="visual-language" type="application/json">{{ visual_language|tojson }}</script>
+  <script src="/static/vendor/cytoscape.min.js" defer></script>
+  <script src="/static/js/visual.js" defer></script>
   <script src="/static/js/app.js" defer></script>
+  <script src="/static/js/graph.js" defer></script>
 </head>
 <body class="no-patient">
   <a class="skip-link" href="#slab">Skip to the slab</a>
@@ -72,8 +75,21 @@
     <section id="patient" class="screen patient-view" aria-labelledby="patient-title" hidden>
       <h2 id="patient-title" tabindex="-1">The patient is on the slab</h2>
       <p id="graph-label" class="graph-label"></p>
-      <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph, not drawn yet">
-        <p class="graph-placeholder">The organs are still being stitched into a map; that arrives in the next build. The counts and the heart monitor above are already real. Click <strong>Bring a different patient</strong> to start over.</p>
+      <div class="autopsy-layout">
+        <div class="graph-wrap">
+          <div class="graph-toolbar">
+            <button id="zoom-in" class="btn btn-bone btn-small" type="button">Zoom in</button>
+            <button id="zoom-out" class="btn btn-bone btn-small" type="button">Zoom out</button>
+            <button id="zoom-fit" class="btn btn-bone btn-small" type="button">Fit to screen</button>
+          </div>
+          <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph"></div>
+          <p class="graph-hint">Drag to pan, scroll or pinch to zoom, click an organ to select it. On a keyboard, use the organ list.</p>
+        </div>
+        <nav class="organ-panel" aria-labelledby="organ-list-title">
+          <h3 id="organ-list-title">Organ list <span id="organ-count" class="organ-count"></span></h3>
+          <p class="organ-list-hint">Select a package to light it up on the slab. Its evidence drawer arrives in the next build.</p>
+          <ul id="organ-list" class="organ-list"></ul>
+        </nav>
       </div>
       <p id="patient-summary" class="summary"></p>
       <details id="refused" class="refused" hidden>
@@ -89,7 +105,7 @@
   <aside class="legend" aria-labelledby="legend-title">
     <details id="legend-details" open>
       <summary><h2 id="legend-title">Legend</h2></summary>
-      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Nothing is decoration only.</p>
+      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status; Unknown organs drift in fog instead of breathing. With reduced motion, the colours, shapes and labels carry the same information.</p>
       {% for key, title in legend_sections %}
       <h3>{{ title }}</h3>
       <ul class="legend-list legend-{{ key }}">

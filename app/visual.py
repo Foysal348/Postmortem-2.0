@@ -17,6 +17,10 @@ Sections:
 - edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
            Unknown), else "normal".
 - ecg:     heart monitor states for the whole patient, see ecg_state().
+
+nodes[*].breath_ms is the organ's breathing period on the graph: a shorter period
+means a more urgent status. 0 means no breath: Unknown organs drift in fog instead.
+Unknown severity breathes slower than known severity, never like an emergency.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "healthy": {
             "classes": ["node-healthy"],
             "label": "Healthy",
+            "breath_ms": 6500,
             "glyph": "\u25cb",
             "legend": (
                 "Pale bone: pinned, metadata recovered, no conflict and no known OSV "
@@ -39,6 +44,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "vulnerable": {
             "classes": ["node-vuln"],
             "label": "Vulnerable",
+            "breath_ms": 3200,
             "glyph": "\u2623",
             "legend": (
                 "Green infection glow: at least one known OSV finding for this exact "
@@ -48,6 +54,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "vulnerable-unknown-severity": {
             "classes": ["node-vuln", "sev-unknown"],
             "label": "Vulnerable (severity unknown)",
+            "breath_ms": 5000,
             "glyph": "\u2623",
             "legend": (
                 "Grey glow: known OSV finding whose record gives no severity. Shown as "
@@ -57,6 +64,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "conflict": {
             "classes": ["node-conflict"],
             "label": "Conflict",
+            "breath_ms": 2400,
             "glyph": "\u2716",
             "legend": (
                 "Red artery: a package in this graph declares a requirement that the "
@@ -66,6 +74,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "unknown": {
             "classes": ["node-unknown"],
             "label": "Unknown",
+            "breath_ms": 0,
             "glyph": "?",
             "legend": (
                 "Fog - Unknown: no evidence. Metadata or OSV status could not be "
