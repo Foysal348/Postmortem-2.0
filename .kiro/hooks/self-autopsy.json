@@ -1,0 +1,26 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Self-autopsy (on demand)",
+      "description": "Run PostMortem's own analysis on this repository's dependencies (uv export of uv.lock) and write docs/self-autopsy.md. Manual hooks run from Kiro Web and are listed in Kiro CLI V3; in the IDE use the /self-autopsy slash command (.kiro/steering/self-autopsy.md).",
+      "trigger": "Manual",
+      "action": {
+        "type": "command",
+        "command": "python -m uv run python scripts/self_autopsy.py"
+      },
+      "timeout": 300
+    },
+    {
+      "name": "Self-autopsy when dependencies change",
+      "description": "Re-run the self-autopsy whenever pyproject.toml or uv.lock is saved.",
+      "trigger": "PostFileSave",
+      "matcher": "(^|[\\\\/])(pyproject\\.toml|uv\\.lock)$",
+      "action": {
+        "type": "command",
+        "command": "python -m uv run python scripts/self_autopsy.py"
+      },
+      "timeout": 300
+    }
+  ]
+}

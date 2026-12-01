@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run related tests on save",
+      "description": "When an app/**/*.py or tests/**/*.py file is saved, run the tests related to it (the test itself, or every test that imports the saved module directly or through app.main). Passing output goes to the agent's context; failures come back as a hook error to fix.",
+      "trigger": "PostFileSave",
+      "matcher": "(^|[\\\\/])(app|tests)[\\\\/].*\\.py$",
+      "action": {
+        "type": "command",
+        "command": "python -m uv run python scripts/hooks/run_related_tests.py"
+      },
+      "timeout": 300
+    }
+  ]
+}
