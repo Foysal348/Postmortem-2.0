@@ -106,6 +106,13 @@
           <ul id="organ-list" class="organ-list"></ul>
         </nav>
       </div>
+      <div id="report" class="report-actions" hidden>
+        <div class="actions">
+          <a class="btn btn-bone" id="report-md" download href="#">Download the autopsy report (Markdown)</a>
+          <a class="btn btn-bone" id="report-json" download href="#" aria-label="Download the autopsy report (JSON)">JSON</a>
+        </div>
+        <p id="report-hint" class="hint">Includes the declared graph, conflicts with evidence, known OSV findings, unknowns and the last rehearsed surgery.</p>
+      </div>
       <section id="theatre" class="theatre" aria-labelledby="theatre-title">
         <h3 id="theatre-title" tabindex="-1">Operating theatre</h3>
         <p class="theatre-lede">Plan a surgery and let pip rehearse it for CPython 3.12, Linux x86_64. Add operations from an organ&rsquo;s drawer, or click <strong>Suggest a cure</strong>, then <strong>Operate</strong>. Your manifest is never changed.</p>
@@ -145,7 +152,7 @@
   <aside class="legend" aria-labelledby="legend-title">
     <details id="legend-details" open>
       <summary><h2 id="legend-title">Legend</h2></summary>
-      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status; Unknown organs drift in fog instead of breathing. With reduced motion, the colours, shapes and labels carry the same information.</p>
+      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status: conflicts and critical or high findings breathe fastest and glow brightest, moderate and low findings slower, unknown severity slowest, and healthy organs stay dim and almost still. Unknown organs drift in fog instead of breathing. With reduced motion, the colours, shapes and labels carry the same information.</p>
       {% for key, title in legend_sections %}
       <h3>{{ title }}</h3>
       <ul class="legend-list legend-{{ key }}">
@@ -189,7 +196,8 @@
   <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>
 
   <footer class="footer">
-    <p>Evidence from PyPI JSON, wheel METADATA and OSV. A declared graph, not a resolver result. <a href="/api">API index</a></p>
+    <p class="footer-try">Try it: click <strong>Summon the demo patient</strong> to wheel in a legacy Flask 0.12 app with a torn artery and known OSV findings.</p>
+    <p>Evidence from PyPI JSON, wheel METADATA and OSV. A declared graph, not a resolver result. <a href="/api">API index</a> &middot; <a href="https://github.com/Foysal348/Postmortem-2.0">Source on GitHub</a> &middot; <a href="https://github.com/Foysal348/Postmortem-2.0/blob/main/docs/KIRO_LOG.md">How it was built with Kiro (KIRO_LOG)</a></p>
   </footer>
 </body>
 </html>

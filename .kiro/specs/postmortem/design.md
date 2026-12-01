@@ -427,13 +427,24 @@ class ResolutionResult(BaseModel):   # P1 — R7.2-R7.4
     raw_report_path: str | None
     label: str                        # "Constraints satisfied - runtime not tested" (R7.4)
 
-class SurgeryReport(BaseModel):      # P1 — R8.1
-    patient_id: str
-    findings: list[Finding]
-    edges: list[DependencyEdge]
-    unknowns: list[PackageNode]
-    evidence: list[Evidence]
-    timestamp: datetime
+class SurgeryReport(BaseModel):      # P1 — R8.1 (Markdown and JSON rendered from one instance)
+    title: str
+    summary: ReportSummary            # patient id/name, generated_at (UTC), target env + label,
+                                      # graph kind + honest label, healthy/unknown definitions,
+                                      # status_counts, node/edge/requirement counts,
+                                      # refused_lines: list[ValidationError], not_applicable lines
+    organs: list[ReportOrgan]         # id, version, is_root, status, unknown_reason, evidence
+    conflicts: list[Conflict]         # each with its evidence
+    osv: list[ReportPackageOSV]       # per organ: version, raw_count, dedup_count, label,
+                                      # is_unknown + unknown_reason, lookup evidence,
+                                      # findings: list[ReportFinding] (ids, severity, osv.dev links,
+                                      # advisories: list[ReportAdvisory] with evidence)
+    osv_disclaimer: str               # a known OSV finding is not exploitability; none is not safe
+    unknowns: list[ReportUnknown]     # id, reason, evidence
+    surgery: ReportSurgery | None     # last successful POST /operations: operations, verdict,
+                                      # honesty, changed, unified_diff, notes, resolution
+                                      # (raw_report_path omitted), osv_before/osv_after
+                                      # (ReportOSVCount), force_remove impacts, timing
 ```
 
 **The status invariant (R2.11, R3.3, P6):** `NodeStatus` is a closed enum. An Unknown node's status is the `UNKNOWN` value, which is a different enum member from `HEALTHY`. The model cannot express "Unknown and healthy" — it would require a single field to hold two enum values. This makes P6 a structural guarantee rather than a runtime check.
@@ -511,7 +522,9 @@ run_resolver(edited_manifest: EditedManifest, timeout: int = 60) -> ResolutionRe
 
 **`report.py` (R8.1):**
 ```
-export_report(patient, operations: list[Operation] | None) -> tuple[str, str]   # (markdown, json)
+export_report(payload: dict, surgery: dict | None = None, generated_at: datetime | None = None,
+              *, requirement_count: int | None = None, patient_name: str | None = None) -> tuple[str, str]
+    # (markdown, json); payload = GET /api/patients/{id} body, surgery = last POST /operations body
 ```
 - R8.1: the report contains every finding with its evidence and all unknowns. Markdown and JSON forms are produced from the same underlying `SurgeryReport` model so they cannot diverge.
 
@@ -582,7 +595,16 @@ All endpoints are JSON over HTTP, served by FastAPI. P0 endpoints are fully spec
 ```
 **Traces:** R7.1 (diff), R7.2–R7.4 (resolution + label), R7.5 (the client composes up to three of these for comparison).
 
-### `GET /api/patients/{id}/report.md` and `/report.json` — surgical report (P1, stubbed)
+### `GET /api/patients/{id}/report.md` and `/report.json` — surgical report (P1, implemented)
+
+Both routes run the analysis if needed, then call `export_report(graph_json(patient), patient.last_surgery, requirement_count=..., patient_name=...)`, so the Markdown and the JSON come from the same `SurgeryReport` instance. `patient_name` is `"legacy_flask_requests.txt (demo patient)"` for the demo patient, otherwise none (the report is titled with the patient id).
+
+- `report.md` → `200`, `Content-Type: text/markdown; charset=utf-8`
+- `report.json` → `200`, `Content-Type: application/json` (the `SurgeryReport` model dump)
+- Both send `Content-Disposition: attachment; filename="postmortem-report-<first 8 chars of the patient id>.md"` (or `.json`), so the browser downloads the file. The filename is built in code only.
+- Unknown patient → `404`.
+
+**Last surgery:** `POST /operations` stores a copy of its `200` response on the patient (`Patient.last_surgery`) with `resolution.raw_report_path` set to null (a server temp path is never reported). Refused requests (`404`, `413`, `422`, `429`) never change it. Before any surgery the report says "No surgery has been rehearsed for this patient." The page offers "Download the autopsy report (Markdown)" and "JSON" links once a patient is loaded, and a link under the theatre results after each surgery.
 
 **Traces:** R8.1 (Markdown + JSON, every finding + evidence + unknowns).
 
@@ -612,7 +634,7 @@ The Pydantic models in `models.py` (above) are the canonical data structures. Th
 | `Finding` | `ids`, `advisories`, `severity_label` | R5.2 (dedup grouping; raw ids preserved) |
 | `Operation` | `kind`, `package`, `new_spec` | R7.1 (operation kinds) |
 | `ResolutionResult` | `ok`, `resolved`, `error`, `environment`, `label` | R7.2–R7.4 (resolver outcome + honest label) |
-| `SurgeryReport` | `findings`, `edges`, `unknowns`, `evidence` | R8.1 (every finding + evidence + unknowns) |
+| `SurgeryReport` | `title`, `summary` (`ReportSummary`), `organs` (`ReportOrgan`), `conflicts` (`Conflict`), `osv` (`ReportPackageOSV` → `ReportFinding` → `ReportAdvisory`), `osv_disclaimer`, `unknowns` (`ReportUnknown`), `surgery` (`ReportSurgery` or null) | R8.1 (every organ, conflict and OSV finding with its evidence, every Unknown with its reason, the last surgery) |
 
 ### Relationship diagram
 
@@ -627,9 +649,12 @@ erDiagram
     Advisory }o--|| Evidence : "osv source"
     Finding ||--o{ Advisory : groups
     Operation ||--o| ResolutionResult : produces
-    SurgeryReport ||--o{ Finding : contains
-    SurgeryReport ||--o{ DependencyEdge : contains
-    SurgeryReport ||--o{ PackageNode : "unknowns"
+    SurgeryReport ||--o{ ReportOrgan : "organs"
+    SurgeryReport ||--o{ Conflict : "conflicts"
+    SurgeryReport ||--o{ ReportPackageOSV : "osv"
+    ReportPackageOSV ||--o{ ReportFinding : "findings"
+    SurgeryReport ||--o{ ReportUnknown : "unknowns"
+    SurgeryReport ||--o| ReportSurgery : "last surgery"
 ```
 
 The graph is stored in memory as a `networkx.DiGraph` whose node attributes are `PackageNode` values and whose edge attributes are `DependencyEdge` values. The patient store (`SESSION`) maps `patient_id -> DeclaredGraph` for the life of the session only — no persistence beyond the session (security constraint).

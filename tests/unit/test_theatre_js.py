@@ -272,6 +272,7 @@ def test_operate_shows_verdict_honesty_exact_diff_osv_and_resolved(run):
     assert o["focusedHeading"] == "Your plan"
     assert o["monitor"][:2] == ["setMonitor", "survives"] and "runtime not tested" in o["monitor"][2]
     assert [op["package"] for op in o["sent"]["operations"]] == ["urllib3", "markupsafe", "itsdangerous"]
+    assert "Download the autopsy report (includes this surgery)" in c["text"]
 
 
 def test_compare_runs_both_plans_side_by_side(run):
@@ -279,6 +280,9 @@ def test_compare_runs_both_plans_side_by_side(run):
     assert c["cards"] == 2 and c["className"] == "theatre-results compare"
     assert all("result-survives" in x["className"] for x in c["cards2"])
     assert c["monitor"][:2] == ["setMonitor", "survives"]
+    # Only the card of the last stored surgery (Plan B) offers the report link.
+    link = "Download the autopsy report (includes this surgery)"
+    assert [link in x["text"] for x in c["cards2"]] == [False, True]
 
 
 def test_a_dying_patient_shows_pips_message_and_keeps_its_own_rhythm(run):
@@ -295,6 +299,7 @@ def test_a_dying_patient_shows_pips_message_and_keeps_its_own_rhythm(run):
 def test_a_busy_theatre_shows_the_ghost_message(run):
     assert run["busy"]["status"].startswith("The operating theatre is occupied")
     assert "result-error" in run["busy"]["card"]["className"]
+    assert "Download the autopsy report" not in run["busy"]["card"]["text"]
 
 
 def test_answers_after_the_patient_left_are_ignored(run):

@@ -14,8 +14,9 @@
  * halo and label inside the canvas. When the what-if banner is showing, the fit
  * leaves room under it so nothing hides behind the banner.
  *
- * Motion encodes data: breathing period per node kind comes from the table
- * (breath_ms), Unknown organs drift in fog, conflict edges pulse, and after a force
+ * Motion encodes data: the breathing period comes from the table through
+ * PostMortemVisual.nodeBreathMs (status, and the worst known severity for infected
+ * organs), healthy organs barely breathe (STILL_DEPTH), Unknown organs drift in fog, conflict edges pulse, and after a force
  * remove the dependents that declare the removed package shake once. All of it stops
  * under prefers-reduced-motion; the static styles (shape, colour, thick outline,
  * text) carry the same information.
@@ -41,6 +42,7 @@
   var NODE_FONT = 17;               // base label sizes in model units; layout.js raises them
   var EDGE_FONT = 14;               // so they render >= 13 px / 12 px at fit
   var BREATH_DEPTH = 0.05;          // +-5 % size: a gentle breath, not a bounce
+  var STILL_DEPTH = 0.012;          // healthy organs: almost still
   var FOG_PERIOD_MS = 7000;
   var ARTERY_PERIOD_MS = 700;
   var FRAME_MS = 66;                // ~15 fps is plenty for slow motion
@@ -137,7 +139,9 @@
           id: id,
           label: nodeLabel(n, vulns),
           labelMax: 600,
-          breath: VL.nodes[kind].breath_ms || 0,
+          breath: V.nodeBreathMs(VL, n, vulns) || 0,
+          depth: kind === "healthy" ? STILL_DEPTH : BREATH_DEPTH,
+          urgent: V.nodeUrgent(n, vulns),
           fog: kind === "unknown" && V.nodeMarker(n, vulns) === null,
           phase: phaseOf(id)
         },
@@ -194,9 +198,13 @@
         "text-events": "no",
         "underlay-shape": "ellipse", "underlay-color": c.bone, "underlay-opacity": 0, "underlay-padding": 0
       } },
+      // Visual hierarchy: healthy organs are the calmest objects on the slab (dark
+      // fill, thin dim outline, no halo, dimmer label). Conflicts and critical or high
+      // findings (node[?urgent]) are the loudest.
       { selector: ".node-healthy", style: {
-        "background-color": "#e9e1cf", "border-color": "#f7f1e4",
-        "underlay-opacity": 0.1, "underlay-padding": 10
+        "background-color": "#24202a", "border-color": c.boneDim, "border-width": 2,
+        "border-opacity": 0.6, color: c.boneDim, "font-weight": 400,
+        "underlay-opacity": 0, "underlay-padding": 0
       } },
       { selector: ".node-vuln", style: {
         shape: "hexagon", "background-color": "#23361b", "border-color": c.ichor, "border-width": 5,
@@ -218,6 +226,9 @@
         "underlay-color": c.ichor, "underlay-opacity": 0.4, "underlay-padding": 24
       } },
       { selector: ".has-findings.sev-unknown", style: { "underlay-color": c.ash } },
+      { selector: "node[?urgent]", style: {
+        "border-width": 7, "underlay-opacity": 0.5, "underlay-padding": 24, "z-index": 5
+      } },
       { selector: "edge", style: {
         width: 2.4, "curve-style": "bezier",
         "line-color": c.boneDim, "line-opacity": 0.6,
@@ -456,7 +467,7 @@
     cy.batch(function () {
       breathing.forEach(function (n) {
         if (stilled(n)) return;
-        var size = NODE_SIZE * (1 + BREATH_DEPTH * Math.sin((t / n.data("breath")) * 2 * Math.PI + n.data("phase")));
+        var size = NODE_SIZE * (1 + n.data("depth") * Math.sin((t / n.data("breath")) * 2 * Math.PI + n.data("phase")));
         n.style({ width: size, height: size });
       });
       fogged.forEach(function (n) {

@@ -1,7 +1,7 @@
 """
 FastAPI routes and orchestration for PostMortem 2.0 (P0 API).
 
-Endpoints (P0, plus the P1 /operations route; report routes are not implemented here):
+Endpoints (P0, plus the P1 operating theatre and report routes):
 - GET  /                                 the autopsy table page (templates/index.html)
 - GET  /api                              JSON index of the API
 - GET  /static/...                       CSS, JS and vendored Cytoscape for the page
@@ -14,6 +14,10 @@ Endpoints (P0, plus the P1 /operations route; report routes are not implemented 
 - GET  /api/patients/{id}/plans           built-in candidate plans (demo patient only)
 - POST /api/patients/{id}/operations      simulate remove_pin / set_pin / force_remove:
                                           edited manifest, exact diff, pip dry-run (R7)
+- GET  /api/patients/{id}/report.md       surgical report as a Markdown download (R8)
+- GET  /api/patients/{id}/report.json     the same report as a JSON download (R8)
+                                          Both include the last successful /operations
+                                          result for this patient, if any.
 
 Orchestration of GET /api/patients/{id} (built once per patient, then memoized):
   metadata (R2) -> declared graph (R3) -> detect_conflicts + mark_conflicts (R4)
@@ -52,6 +56,7 @@ tests inject their own through create_app(cache=..., http_client=...).
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import time
@@ -64,7 +69,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from packaging.utils import canonicalize_name
@@ -94,6 +99,7 @@ from app.models import (
     ValidationResult,
 )
 from app.osv import query_vulnerabilities
+from app.report import export_report
 from app.surgery.operations import OperationError, build_edited_manifest, compute_diff, unified_diff
 from app.surgery.plans import DEMO_PLANS
 from app.surgery.suggest import suggest_cure
@@ -155,6 +161,8 @@ class Patient:
     text: str = ""  # the uploaded manifest, in memory for the session only (R7.1 diff)
     analysis: Optional[Analysis] = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Body of the last successful POST /operations (no server temp path), for the report.
+    last_surgery: Optional[dict] = None
 
 
 class PatientStore:
@@ -627,6 +635,8 @@ async def api_index() -> dict[str, Any]:
             "POST /api/patients/{id}/suggest",
             "GET /api/patients/{id}/plans",
             "POST /api/patients/{id}/operations",
+            "GET /api/patients/{id}/report.md",
+            "GET /api/patients/{id}/report.json",
         ],
     }
 
@@ -802,7 +812,7 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
                      for name, version in resolution.resolved.items()}
 
     diff = compute_diff(patient.text, edited.text)
-    return {
+    response = {
         "patient_id": patient.id,
         "operations": [op.model_dump() for op in operations],
         "notes": edited.notes,
@@ -824,6 +834,11 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
             "total_seconds": round(time.perf_counter() - started, 2),
         },
     }
+    # Only a 200 reaches this point; every refusal above raised before it.
+    stored = copy.deepcopy(response)
+    stored["resolution"]["raw_report_path"] = None  # a server temp file, never reported
+    patient.last_surgery = stored
+    return response
 
 # --- P1: the operating theatre helpers (versions, suggest a cure, demo plans) ----------
 
@@ -876,6 +891,43 @@ async def plans_route(patient_id: str, request: Request) -> dict[str, Any]:
     patient = _get_patient(request.app, patient_id)
     is_demo = patient.text == SAMPLE_PATH.read_text(encoding="utf-8")
     return {"patient_id": patient.id, "demo": is_demo, "plans": DEMO_PLANS if is_demo else []}
+
+# --- P1: surgical report (R8) ------------------------------------------------------------
+
+DEMO_PATIENT_NAME = f"{SAMPLE_NAME}.txt (demo patient)"
+
+
+async def _report(request: Request, patient_id: str) -> tuple[Patient, str, str]:
+    patient = _get_patient(request.app, patient_id)
+    await _ensure_analysis(request.app, patient)
+    is_demo = patient.text == SAMPLE_PATH.read_text(encoding="utf-8")
+    markdown, json_text = export_report(
+        graph_json(patient),
+        patient.last_surgery,
+        requirement_count=len(patient.validation.requirements),
+        patient_name=DEMO_PATIENT_NAME if is_demo else None,
+    )
+    return patient, markdown, json_text
+
+
+def _attachment(patient: Patient, extension: str) -> dict[str, str]:
+    # Built in code only: the id is our own uuid hex, the extension a literal.
+    return {"Content-Disposition": f'attachment; filename="postmortem-report-{patient.id[:8]}.{extension}"'}
+
+
+@router.get("/api/patients/{patient_id}/report.md")
+async def report_markdown_route(patient_id: str, request: Request) -> Response:
+    """The surgical report as Markdown (R8.1), sent as a download."""
+    patient, markdown, _ = await _report(request, patient_id)
+    return Response(content=markdown, media_type="text/markdown; charset=utf-8",
+                    headers=_attachment(patient, "md"))
+
+
+@router.get("/api/patients/{patient_id}/report.json")
+async def report_json_route(patient_id: str, request: Request) -> Response:
+    """The same report as JSON (R8.1), from the same SurgeryReport, sent as a download."""
+    patient, _, json_text = await _report(request, patient_id)
+    return Response(content=json_text, media_type="application/json", headers=_attachment(patient, "json"))
 
 # --- app factory --------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ Kiroween 2026 · Costume Contest
 
 ![PostMortem 2.0 autopsy table (screenshot placeholder)](docs/screenshots/autopsy-table.png)
 
-**Live demo:** _URL placeholder: not deployed yet._ The Render free tier sleeps when idle, so the first request after a wake-up is slow. Load the sample patient once before judging.
+**Live demo:** https://postmortem-md8d.onrender.com (deploys from `main`). The Render free tier sleeps when idle, so the first request after a wake-up is slow. Load the sample patient once before judging.
 
 **Video:** _placeholder: not recorded yet._
 
@@ -49,9 +49,10 @@ Optional: set `POSTMORTEM_CACHE_DB` to choose where the SQLite cache of PyPI and
 **Compare**
 - Plan A and Plan B for the demo patient, side by side: verdict, changed lines and OSV counts for each.
 
-The costume encodes data. Organs are packages and arteries are declared requirements. A torn red artery is a conflict, a green infection glow is a known OSV finding, and grey fog is Unknown. The heart monitor shows the patient's state. Motion stops under `prefers-reduced-motion`, and a test checks that text contrast stays at or above 4.5:1.
+The costume encodes data. Organs are packages and arteries are declared requirements. A torn red artery is a conflict, a green infection glow is a known OSV finding, and grey fog is Unknown. The heart monitor shows the patient's state. Breathing speed follows urgency: conflicts and critical or high findings breathe fastest, unknown severity slowest, and healthy organs stay dim and almost still, so the eye goes to what needs surgery first. Motion stops under `prefers-reduced-motion`, and a test checks that text contrast stays at or above 4.5:1.
 
-Not built yet: report export (R8, task 15).
+**Report**
+- **Download the autopsy report** as Markdown or JSON (`GET /api/patients/{id}/report.md` and `/report.json`): patient summary, conflicts with evidence URLs, known OSV findings with ids and severity, unknowns with reasons, and the last rehearsed surgery with its diff and honesty line. Both files are rendered from one model, so they cannot disagree.
 
 ## Honesty principles
 

@@ -25,7 +25,12 @@ Sections:
 
 nodes[*].breath_ms is the organ's breathing period on the graph: a shorter period
 means a more urgent status. 0 means no breath: Unknown organs drift in fog instead.
-Unknown severity breathes slower than known severity, never like an emergency.
+A vulnerable organ breathes by its worst known severity
+(nodes["vulnerable"]["breath_by_severity"], see node_breath_ms): critical and high
+fastest, moderate and low slower. Unknown severity breathes slower than any known
+severity, never like an emergency. Healthy organs are the calmest: the slowest
+period, a shallower breath on the graph and the dimmest styling, so the eye goes to
+conflicts and critical or high findings first (node_urgent marks those).
 """
 
 from __future__ import annotations
@@ -39,37 +44,42 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "healthy": {
             "classes": ["node-healthy"],
             "label": "Healthy",
-            "breath_ms": 6500,
+            "breath_ms": 12000,
             "glyph": "\u25cb",
             "legend": (
-                "Pale bone: pinned, metadata recovered, no conflict and no known OSV "
-                "record. Not a guarantee: no OSV record does not mean safe."
+                "Dim and almost still: pinned, metadata recovered, no conflict and no "
+                "known OSV record. Not a guarantee: no OSV record does not mean safe."
             ),
         },
         "vulnerable": {
             "classes": ["node-vuln"],
             "label": "Vulnerable",
             "breath_ms": 3200,
+            # Worst known severity -> breathing period in ms (see node_breath_ms).
+            "breath_by_severity": {"CRITICAL": 1300, "HIGH": 1800, "MODERATE": 3200, "MEDIUM": 3200, "LOW": 4400},
             "glyph": "\u2623",
             "legend": (
                 "Green infection glow: at least one known OSV finding for this exact "
-                "version. A known OSV finding is not proof of exploitability."
+                "version. It breathes faster for a worse severity: critical and high "
+                "fast, moderate and low slower. A known OSV finding is not proof of "
+                "exploitability."
             ),
         },
         "vulnerable-unknown-severity": {
             "classes": ["node-vuln", "sev-unknown"],
             "label": "Vulnerable (severity unknown)",
-            "breath_ms": 5000,
+            "breath_ms": 5600,
             "glyph": "\u2623",
             "legend": (
                 "Grey glow: known OSV finding whose record gives no severity. Shown as "
-                "severity unknown, never as critical."
+                "severity unknown, never as critical, and it breathes slower than "
+                "any known severity."
             ),
         },
         "conflict": {
             "classes": ["node-conflict"],
             "label": "Conflict",
-            "breath_ms": 2400,
+            "breath_ms": 1800,
             "glyph": "\u2716",
             "legend": (
                 "Red artery: a package in this graph declares a requirement that the "
@@ -284,6 +294,52 @@ def node_classes(
     if marker is not None:
         classes += VISUAL_LANGUAGE["markers"][marker]["classes"]
     return classes
+
+
+# Worst first. MEDIUM is an alias some records use for MODERATE.
+SEVERITY_ORDER = ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW")
+URGENT_SEVERITIES = ("CRITICAL", "HIGH")
+
+
+def worst_severity(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """The worst known severity label among the node's findings, or None."""
+    labels = set(_severity_labels(node, vulnerabilities))
+    for label in SEVERITY_ORDER:
+        if label in labels:
+            return label
+    return None
+
+
+def node_breath_ms(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
+) -> int:
+    """
+    Breathing period on the graph in ms; 0 means no breath (Unknown drifts in fog).
+    A vulnerable organ breathes by its worst known severity. A conflict organ that is
+    also infected takes the faster of the two periods.
+    """
+    nodes = VISUAL_LANGUAGE["nodes"]
+    kind = node_kind(node, vulnerabilities)
+    base = nodes[kind]["breath_ms"]
+    by_severity = nodes["vulnerable"]["breath_by_severity"]
+    severity = worst_severity(node, vulnerabilities)
+    if kind == "vulnerable" and severity in by_severity:
+        return by_severity[severity]
+    if kind == "conflict" and severity in by_severity:
+        return min(base, by_severity[severity])
+    return base
+
+
+def node_urgent(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
+) -> bool:
+    """Organs that should draw the eye first: conflicts, and critical or high findings."""
+    kind = node_kind(node, vulnerabilities)
+    if kind == "conflict":
+        return True
+    return kind == "vulnerable" and worst_severity(node, vulnerabilities) in URGENT_SEVERITIES
 
 
 def edge_kind(

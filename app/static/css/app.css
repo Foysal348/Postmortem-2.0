@@ -227,6 +227,13 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .btn-blood:hover { background: #962032; box-shadow: 0 0 28px rgba(220, 50, 70, 0.5); }
 .btn-bone { background: rgba(0, 0, 0, 0.25); color: var(--bone); border-color: var(--bone-dim); }
 .btn-bone:hover { background: rgba(236, 228, 212, 0.1); }
+a.btn { display: inline-block; text-decoration: none; }
+
+/* Surgical report downloads (R8): real links styled as buttons. */
+.report-actions { text-align: center; margin: 0.5rem 0 0; }
+.report-actions .actions { margin: 0.5rem 0 0.25rem; }
+.report-actions .hint { margin: 0 0 0.5rem; }
+.result-report { margin: 0.75rem 0 0; }
 
 .dropzone {
   margin: 1.75rem auto 0; max-width: 34rem;
@@ -354,6 +361,9 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .organ-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
 .organ-version { grid-area: version; font-family: var(--font-mono); font-size: 0.85rem; color: var(--bone-dim); }
 .organ-status { grid-area: status; font-size: 0.85rem; color: var(--bone-dim); overflow-wrap: anywhere; }
+/* healthy organs are the calmest entries in the list too */
+.organ[data-kind="healthy"] { border-left-color: rgba(194, 183, 165, 0.45); }
+.organ[data-kind="healthy"] .organ-name { color: var(--bone-dim); font-weight: 400; }
 .organ[data-kind="conflict"] { border-left-color: var(--blood); }
 .organ[data-kind="conflict"] .organ-glyph { color: var(--blood); }
 .organ[data-kind="vulnerable"] { border-left-color: var(--ichor); }
@@ -404,7 +414,7 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
   font-size: 0.85rem; line-height: 1;
 }
 /* organs */
-.swatch.node-healthy { background: #e9e1cf; border-color: #f7f1e4; color: #2a2420; box-shadow: 0 0 6px rgba(236, 228, 212, 0.3); }
+.swatch.node-healthy { background: #24202a; border-color: rgba(194, 183, 165, 0.6); color: var(--bone-dim); box-shadow: none; }
 .swatch.node-vuln { background: #23361b; border-color: var(--ichor); color: var(--ichor); box-shadow: 0 0 12px var(--ichor-glow); }
 .swatch.node-vuln.sev-unknown { background: #2e2d2b; border-color: var(--ash); color: var(--ash); box-shadow: 0 0 12px var(--ash-glow); }
 .swatch.node-conflict { background: #3e1016; border-color: var(--blood); color: var(--blood); box-shadow: 0 0 12px var(--blood-glow); border-radius: 6px; transform: rotate(45deg) scale(0.85); }
@@ -631,6 +641,8 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 
 .footer { grid-area: foot; padding: 0.4rem 1.5rem 1rem; font-size: 0.85rem; color: var(--bone-dim); }
 .footer p { margin: 0; }
+.footer-try { margin-bottom: 0.3rem !important; color: var(--bone); }
+body:not(.no-patient) .footer-try { display: none; }
 
 /* ---------- small screens ---------- */
 

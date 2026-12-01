@@ -241,13 +241,13 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Accept `Operation` request; call `build_edited_manifest` + `compute_diff` + `run_resolver`; return diff, resolution, osv_before, osv_after per the API design
     - _Requirements: R7.1–R7.5_
 
-- [ ] 15. [P1 Optional] Implement R8 surgical report — report.py
-  - [~] 15.1 Implement report.py Markdown and JSON export
+- [x] 15. [P1 Optional] Implement R8 surgical report — report.py
+  - [x] 15.1 Implement report.py Markdown and JSON export
     - Implement `export_report(patient, operations) -> tuple[str, str]` returning (markdown, json)
     - R8.1: report contains every finding with its evidence and all unknowns; Markdown and JSON produced from the same `SurgeryReport` model so they cannot diverge
     - _Requirements: R8.1_
 
-  - [~] 15.2 Implement P1 API endpoints: GET /api/patients/{id}/report.md and /report.json
+  - [ ] 15.2 Implement P1 API endpoints: GET /api/patients/{id}/report.md and /report.json
     - Return Markdown and JSON report respectively, per the API design
     - _Requirements: R8.1_
 

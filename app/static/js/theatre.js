@@ -15,6 +15,9 @@
  * with the honesty line from the server ("... - runtime not tested"). On a pass the
  * heart monitor shows the pale cyan "survives" trace; it goes back to the patient's
  * own rhythm when the tray is cleared or a new patient arrives.
+ * - "Download the autopsy report" links (R8) point at GET /report.md and /report.json
+ *   for the loaded patient; after a surgery a link under the results says the report
+ *   now includes it.
  *
  * Security: all text goes in with textContent or Element.append(string). Answers for
  * a previous request or another patient are ignored (a request counter).
@@ -330,6 +333,44 @@
     if (cards[0]) cards[0].heading.focus();
   }
 
+  // ---------- surgical report downloads (R8) ----------
+  // The server keeps the last successful surgery (HTTP 200, whatever the verdict) and
+  // puts it in GET /report.md and /report.json. Hrefs are same-origin relative paths.
+
+  var REPORT_HINT = "Includes the declared graph, conflicts with evidence, known OSV findings, unknowns and the last rehearsed surgery.";
+
+  function reportPath(ext) {
+    return "/api/patients/" + encodeURIComponent(patientId()) + "/report." + ext;
+  }
+
+  function showReport() {
+    if (!patientId()) { hideReport(); return; }
+    $("report-md").setAttribute("href", reportPath("md"));
+    $("report-json").setAttribute("href", reportPath("json"));
+    $("report-hint").textContent = REPORT_HINT;
+    $("report").hidden = false;
+  }
+
+  function hideReport() {
+    $("report").hidden = true;
+    $("report-md").setAttribute("href", "#");
+    $("report-json").setAttribute("href", "#");
+    $("report-hint").textContent = REPORT_HINT;
+  }
+
+  // Adds the link inside the card of the surgery the server stored last.
+  function reportAfterSurgery(title, c) {
+    if (!patientId()) return;
+    var p = el("p", "result-report");
+    var a = el("a", "btn btn-bone btn-small", "Download the autopsy report (includes this surgery)");
+    a.setAttribute("href", reportPath("md"));
+    a.setAttribute("download", "");
+    p.append(a);
+    c.node.append(p);
+    $("report-hint").textContent = "Includes the declared graph, conflicts with evidence, known OSV findings, " +
+      "unknowns and the last rehearsed surgery (" + title + "): its diff, the resolver verdict and OSV before vs after.";
+  }
+
   function monitor(cards, title) {
     if (cards.length && cards.every(function (c) { return c.survives; })) {
       PM.setMonitor("survives", title + ": constraints satisfied, runtime not tested");
@@ -353,6 +394,7 @@
     var r = await operate("Your plan", tray);
     if (!r) return;
     var c = card("Your plan", r);
+    if (r.ok) reportAfterSurgery("Your plan", c);
     show([c], false);
     monitor([c], "Your plan");
     status(c.survives ? "The patient survives: constraints satisfied, runtime not tested." :
@@ -363,12 +405,15 @@
   async function compare() {
     if (busy || plans.length < 2) return;
     var cards = [];
+    var lastStored = -1;
     for (var i = 0; i < 2; i += 1) {
       var r = await operate(plans[i].title, plans[i].operations);
       if (!r) return;
       cards.push(card(plans[i].title, r));
+      if (r.ok) lastStored = i;
       if (r.status === 429) break;
     }
+    if (lastStored >= 0) reportAfterSurgery(plans[lastStored].title, cards[lastStored]);
     show(cards, true);
     monitor(cards, "Plans A and B");
     var verdicts = cards.map(function (c, i) { return "Plan " + plans[i].id + (c.survives ? " survives" : " does not survive"); });
@@ -468,8 +513,8 @@
     var d = evt.detail || {};
     if (typeof d.id === "string") prepareDrawer(d.id);
   });
-  document.addEventListener("postmortem:patient-loaded", function () { reset(); loadPlans(); });
-  document.addEventListener("postmortem:patient-cleared", reset);
+  document.addEventListener("postmortem:patient-loaded", function () { reset(); showReport(); loadPlans(); });
+  document.addEventListener("postmortem:patient-cleared", function () { reset(); hideReport(); });
 
   PM.theatre = { add: add, tray: function () { return tray.slice(); } };
   renderTray();

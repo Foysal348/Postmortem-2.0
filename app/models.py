@@ -498,39 +498,6 @@ class ResolutionResult(BaseModel):
     )
 
 
-class SurgeryReport(BaseModel):
-    """
-    Exported surgical report: findings, graph structure, and all evidence.
-
-    Produced by the report exporter (R8, P1 — deferred). Contains every finding,
-    every dependency edge, all unknown nodes, and all evidence records so the report
-    is complete, deduplicated, and allows offline review.
-
-    Satisfies R8.1: every finding + evidence + unknowns.
-    """
-
-    patient_id: str = Field(..., description="UUID of the patient (session) this report describes")
-    findings: list[Finding] = Field(
-        ...,
-        description="All OSV findings for all packages in the declared graph",
-    )
-    edges: list[DependencyEdge] = Field(
-        ...,
-        description="All dependency edges in the declared graph",
-    )
-    unknowns: list[PackageNode] = Field(
-        ...,
-        description="All nodes whose metadata is unknown (unpinned, not found, unreachable, etc.)",
-    )
-    evidence: list[Evidence] = Field(
-        ...,
-        description="All evidence records (deduplicated) used in findings and edges",
-    )
-    timestamp: datetime = Field(
-        ..., description="When this report was exported"
-    )
-
-
 class ValidationError(BaseModel):
     """
     A validation error raised during manifest parsing.
@@ -660,3 +627,144 @@ class CacheStats(BaseModel):
         default=0,
         description="Total size of the SQLite cache file in bytes",
     )
+
+
+# --- surgical report (R8.1, P1) ---------------------------------------------------
+#
+# The report is built from the data the API already serialized (GET /api/patients/{id}
+# and the last POST /operations), so these models mirror those JSON shapes. Markdown
+# and JSON are both rendered from one SurgeryReport instance (app/report.py), so the
+# two forms cannot diverge.
+
+
+class ReportNotApplicable(BaseModel):
+    """A manifest line whose marker does not apply to the target, so it is not installed there (R3.1)."""
+
+    id: str = Field(..., description="Canonical package name of the line")
+    marker: Optional[str] = Field(default=None, description="The marker as written")
+    line_number: Optional[int] = Field(default=None, description="1-based manifest line number")
+    reason: str = Field(default="", description="Why the line is not in the graph")
+
+
+class ReportSummary(BaseModel):
+    """Patient summary: what was analysed, for which target, and how the organs are labelled."""
+
+    patient_id: str = Field(..., description="Session id of the patient")
+    patient_name: Optional[str] = Field(default=None, description="Display name, if any")
+    generated_at: datetime = Field(..., description="When the report was generated (UTC)")
+    target_environment_label: str = Field(..., description="e.g. 'CPython 3.12, Linux x86_64'")
+    target_environment: dict[str, str] = Field(default_factory=dict, description="PEP 508 marker values used")
+    graph_kind: str = Field(default="declared", description="Always 'declared' for the analysis graph")
+    graph_label: str = Field(..., description="Honest label: not a resolver result, not proof the app runs")
+    healthy_definition: str = Field(..., description="What 'healthy' means here (not a guarantee)")
+    unknown_definition: str = Field(..., description="What 'unknown' means here (never healthy)")
+    status_counts: dict[str, int] = Field(default_factory=dict, description="Node count per status")
+    node_count: int = Field(default=0, description="Nodes in the declared graph")
+    edge_count: int = Field(default=0, description="Edges in the declared graph")
+    requirement_count: int = Field(default=0, description="Accepted requirement lines")
+    refused_lines: list[ValidationError] = Field(default_factory=list, description="Lines the validator refused")
+    not_applicable: list[ReportNotApplicable] = Field(
+        default_factory=list, description="Lines not installed on the target (marker false)"
+    )
+
+
+class ReportAdvisory(BaseModel):
+    """One OSV record inside a deduplicated finding, with its evidence."""
+
+    id: str = Field(..., description="OSV record id")
+    aliases: list[str] = Field(default_factory=list, description="Alias ids of the record")
+    url: Optional[str] = Field(default=None, description="Human-facing OSV page")
+    modified_at: Optional[str] = Field(default=None, description="Record modification time as reported")
+    severity_label: str = Field(..., description="LOW, MODERATE, HIGH, CRITICAL or 'severity unknown'")
+    severity_source: str = Field(..., description="database_specific.severity, cvss or none")
+    evidence: Optional[Evidence] = Field(default=None, description="Where the record was fetched")
+
+
+class ReportFinding(BaseModel):
+    """A deduplicated OSV finding (records sharing an alias collapsed into one)."""
+
+    ids: list[str] = Field(..., description="Every record id and alias in the finding")
+    severity_label: str = Field(..., description="Severity label of the finding")
+    severity_source: str = Field(..., description="Which field provided the severity")
+    links: list[str] = Field(default_factory=list, description="https://osv.dev/vulnerability/{id} per id")
+    advisories: list[ReportAdvisory] = Field(default_factory=list, description="The underlying records")
+
+
+class ReportPackageOSV(BaseModel):
+    """OSV outcome for one organ: counts and findings, or an Unknown status with its reason."""
+
+    package: str = Field(..., description="Canonical package name (node id)")
+    version: Optional[str] = Field(default=None, description="Version queried (None if not pinned)")
+    raw_count: Optional[int] = Field(default=None, description="OSV records returned; None if Unknown")
+    dedup_count: Optional[int] = Field(default=None, description="Findings after alias dedup; None if Unknown")
+    label: str = Field(default="", description="Status label as shown in the UI")
+    is_unknown: bool = Field(default=False, description="True when the OSV status could not be determined")
+    unknown_reason: Optional[str] = Field(default=None, description="Why the OSV status is Unknown")
+    evidence: Optional[Evidence] = Field(default=None, description="Evidence of the batch lookup")
+    findings: list[ReportFinding] = Field(default_factory=list, description="Deduplicated findings")
+
+
+class ReportOrgan(BaseModel):
+    """One node of the declared graph with its status and metadata evidence."""
+
+    id: str = Field(..., description="Canonical package name (node id)")
+    version: Optional[str] = Field(default=None, description="Pinned version, if any")
+    is_root: bool = Field(default=False, description="Listed in the manifest")
+    status: NodeStatus = Field(..., description="healthy, conflict, vulnerable or unknown")
+    unknown_reason: Optional[str] = Field(default=None, description="Why the node is Unknown")
+    evidence: Optional[Evidence] = Field(default=None, description="Metadata evidence of the node")
+
+
+class ReportUnknown(BaseModel):
+    """A node whose status is Unknown, with the reason and the evidence it carries."""
+
+    id: str = Field(..., description="Canonical package name (node id)")
+    reason: Optional[str] = Field(default=None, description="unknown_reason of the node")
+    evidence: Optional[Evidence] = Field(default=None, description="Evidence attached to the node, if any")
+
+
+class ReportOSVCount(BaseModel):
+    """OSV counts for one package in the before/after comparison of a surgery."""
+
+    version: Optional[str] = Field(default=None, description="Version that was looked up")
+    raw_count: Optional[int] = Field(default=None, description="Raw OSV records; None if Unknown")
+    dedup_count: Optional[int] = Field(default=None, description="After alias dedup; None if Unknown")
+    is_unknown: bool = Field(default=False, description="True when the OSV status is Unknown")
+    unknown_reason: Optional[str] = Field(default=None, description="Why it is Unknown")
+    label: str = Field(default="", description="Status label")
+
+
+class ReportSurgery(BaseModel):
+    """The last rehearsed surgery (POST /operations result)."""
+
+    operations: list[Operation] = Field(default_factory=list, description="Operations applied (empty = baseline)")
+    verdict: str = Field(..., description="'The patient survives' or 'The patient dies on the table'")
+    honesty: str = Field(..., description="What the verdict does and does not mean (runtime not tested)")
+    changed: bool = Field(..., description="Whether the manifest text changed")
+    unified_diff: str = Field(default="", description="Exact unified diff of the manifest")
+    notes: list[str] = Field(default_factory=list, description="Notes from building the edited manifest")
+    resolution: ResolutionResult = Field(..., description="Resolver outcome (raw_report_path omitted)")
+    osv_before: dict[str, ReportOSVCount] = Field(default_factory=dict, description="OSV counts before")
+    osv_after: Optional[dict[str, ReportOSVCount]] = Field(
+        default=None, description="OSV counts for the resolved set; None when the resolver failed"
+    )
+    force_remove: list[ForceRemoveResult] = Field(default_factory=list, description="Force Remove impacts")
+    timing: dict[str, float] = Field(default_factory=dict, description="resolver_seconds, total_seconds")
+
+
+class SurgeryReport(BaseModel):
+    """
+    Exported surgical report (R8.1): every conflict, every OSV finding with its
+    evidence, every Unknown with its reason, and the last surgery if one was rehearsed.
+
+    app/report.py renders both the Markdown and the JSON form from one instance.
+    """
+
+    title: str = Field(..., description="Report title")
+    summary: ReportSummary = Field(..., description="Patient summary")
+    organs: list[ReportOrgan] = Field(default_factory=list, description="Every node with its metadata evidence")
+    conflicts: list[Conflict] = Field(default_factory=list, description="Declared conflicts with evidence")
+    osv: list[ReportPackageOSV] = Field(default_factory=list, description="OSV outcome per organ")
+    osv_disclaimer: str = Field(..., description="Known OSV finding is not exploitability; none is not safe")
+    unknowns: list[ReportUnknown] = Field(default_factory=list, description="Every Unknown node and its reason")
+    surgery: Optional[ReportSurgery] = Field(default=None, description="Last surgery, or None if none rehearsed")

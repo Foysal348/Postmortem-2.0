@@ -22,7 +22,9 @@ from app.visual import (
     edge_kind,
     node_classes,
     node_kind,
+    node_breath_ms,
     node_marker,
+    node_urgent,
     surgery_edge_classes,
     surgery_edge_kind,
     surgery_node_classes,
@@ -41,6 +43,7 @@ const c = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
 const out = {
   nodes: c.nodes.map(([n, vul]) => ({
     kind: v.nodeKind(n, vul), marker: v.nodeMarker(n, vul), classes: v.nodeClasses(c.table, n, vul),
+    breath: v.nodeBreathMs(c.table, n, vul), urgent: v.nodeUrgent(n, vul),
   })),
   edges: c.edges.map(([e, byId]) => ({ kind: v.edgeKind(e, byId), classes: v.edgeClasses(c.table, e, byId) })),
   ecg: c.payloads.map((p) => v.ecgState(p)),
@@ -90,6 +93,14 @@ NODE_CASES = [
     ({"id": "a"}, {}),
     (_node("constructor", "vulnerable", 1), {}),
     (_node("constructor", "conflict", 1), _vulns("constructor", "HIGH")),
+    (_node("a", "vulnerable", 3), _vulns("a", "LOW", "CRITICAL", SEVERITY_UNKNOWN)),
+    (_node("a", "vulnerable", 1), _vulns("a", "MODERATE")),
+    (_node("a", "vulnerable", 1), _vulns("a", "MEDIUM")),
+    (_node("a", "vulnerable", 1), _vulns("a", "LOW")),
+    (_node("a", "vulnerable", 1), _vulns("a", "weird")),
+    (_node("a", "conflict", 1), _vulns("a", "CRITICAL")),
+    (_node("a", "conflict", 1), _vulns("a", "LOW")),
+    (_node("a", "unknown", 1), _vulns("a", "CRITICAL")),
 ]
 
 
@@ -178,6 +189,8 @@ def test_node_rules_match_python(js_results, index):
         "kind": node_kind(node, vulns),
         "marker": node_marker(node, vulns),
         "classes": node_classes(node, vulns),
+        "breath": node_breath_ms(node, vulns),
+        "urgent": node_urgent(node, vulns),
     }
 
 

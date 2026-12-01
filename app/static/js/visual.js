@@ -1,5 +1,6 @@
 /*
  * Mirror of the rules in app/visual.py: node_kind, node_marker, node_classes,
+ * worst_severity, node_breath_ms, node_urgent,
  * edge_kind, edge_classes, ecg_state and the force-remove (surgery) helpers.
  * Rules only. Class names and labels always
  * come from the VISUAL_LANGUAGE table passed in (embedded in the page as
@@ -81,6 +82,35 @@
     return "steady";
   }
 
+  // ---------- breathing and visual hierarchy ----------
+
+  var SEVERITY_ORDER = ["CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW"];   // worst first
+  var URGENT_SEVERITIES = ["CRITICAL", "HIGH"];
+
+  function worstSeverity(node, vulnerabilities) {
+    var labels = severityLabels(node, vulnerabilities);
+    for (var i = 0; i < SEVERITY_ORDER.length; i += 1) {
+      if (labels.indexOf(SEVERITY_ORDER[i]) !== -1) return SEVERITY_ORDER[i];
+    }
+    return null;
+  }
+
+  function nodeBreathMs(table, node, vulnerabilities) {
+    var kind = nodeKind(node, vulnerabilities);
+    var base = table.nodes[kind].breath_ms;
+    var severity = worstSeverity(node, vulnerabilities);
+    var period = severity === null ? undefined : own(table.nodes.vulnerable.breath_by_severity, severity);
+    if (kind === "vulnerable" && period !== undefined) return period;
+    if (kind === "conflict" && period !== undefined) return Math.min(base, period);
+    return base;
+  }
+
+  function nodeUrgent(node, vulnerabilities) {
+    var kind = nodeKind(node, vulnerabilities);
+    if (kind === "conflict") return true;
+    return kind === "vulnerable" && URGENT_SEVERITIES.indexOf(worstSeverity(node, vulnerabilities)) !== -1;
+  }
+
   // ---------- force remove (what-if) ----------
 
   function removedPackage(result) {
@@ -129,6 +159,9 @@
     nodeKind: nodeKind,
     nodeMarker: nodeMarker,
     nodeClasses: nodeClasses,
+    worstSeverity: worstSeverity,
+    nodeBreathMs: nodeBreathMs,
+    nodeUrgent: nodeUrgent,
     edgeKind: edgeKind,
     edgeClasses: edgeClasses,
     ecgState: ecgState,

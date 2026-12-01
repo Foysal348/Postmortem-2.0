@@ -448,6 +448,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630571219
+      },
+      {
+        "executionId": "a36bf244-3a40-4ed0-89b0-db5327ed1c08",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796122301541
+      },
+      {
+        "executionId": "a36bf244-3a40-4ed0-89b0-db5327ed1c08",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796123234804
       }
     ],
     "15.2 Implement P1 API endpoints: GET /api/patients/{id}/report.md and /report.json": [
@@ -455,6 +465,16 @@
         "executionId": "8c23c03c-7a89-4163-9a5e-9142a878e5c2",
         "chatSessionId": "sess_a476cd9a-7278-496f-b76e-53fbed7f066e",
         "timestamp": 1795630571530
+      },
+      {
+        "executionId": "a36bf244-3a40-4ed0-89b0-db5327ed1c08",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796123235673
+      },
+      {
+        "executionId": "00b6561d-7a34-4d37-b582-3a3b7e508cfa",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796126542693
       }
     ],
     "4. Implement R2 metadata recovery — metadata.py and cache.py": [
@@ -617,6 +637,13 @@
         "executionId": "2591ad2e-8d0f-4dc3-96a0-46b9cfb4f2ad",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796054200537
+      }
+    ],
+    "15. [P1 Optional] Implement R8 surgical report — report.py": [
+      {
+        "executionId": "00b6561d-7a34-4d37-b582-3a3b7e508cfa",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796126543202
       }
     ]
   }
