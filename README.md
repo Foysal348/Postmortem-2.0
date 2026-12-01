@@ -10,6 +10,8 @@ Kiroween 2026 · Costume Contest
 
 **Live demo:** https://postmortem-md8d.onrender.com (deploys from `main`). The Render free tier sleeps when idle, so the first request after a wake-up is slow. Load the sample patient once before judging.
 
+Backup: Hugging Face Space (link added after deploy)
+
 **Video:** _placeholder: not recorded yet._
 
 ## Quick start
