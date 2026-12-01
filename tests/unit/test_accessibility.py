@@ -96,7 +96,7 @@ CHIP = over((0, 0, 0), 0.35, TOPBAR)
 css_has("background: rgba(236, 228, 212, 0.08); padding")
 CODE = over((236, 228, 212), 0.08, SLAB)
 
-LIGHT_TEXT = ["bone", "bone-dim", "blood", "ichor", "amber", "ash", "fog"]
+LIGHT_TEXT = ["bone", "bone-dim", "blood", "ichor", "amber", "ash", "fog", "calm"]
 BACKGROUNDS = {
     "bg": hex_rgb("bg"), "slab": SLAB, "stage": STAGE, "topbar": TOPBAR, "drawer": DRAWER,
     "legend": LEGEND, "organ": ORGAN, "organ-hover": ORGAN_HOVER, "organ-pressed": ORGAN_PRESSED,

@@ -23,7 +23,7 @@ SECTIONS = {
     "nodes": {"healthy", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"},
     "markers": {"has-findings", "has-findings-unknown-severity"},
     "edges": {"normal", "conflict", "unknown"},
-    "ecg": {"idle", "steady", "weak", "infected", "arrhythmia"},
+    "ecg": {"idle", "steady", "survives", "weak", "infected", "arrhythmia"},
     "surgery": {"removed", "impacted", "orphaned", "bystander", "severed"},
 }
 

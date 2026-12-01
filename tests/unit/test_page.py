@@ -20,7 +20,8 @@ GRAPH_JS = STATIC / "js" / "graph.js"
 VISUAL_JS = STATIC / "js" / "visual.js"
 DRAWER_JS = STATIC / "js" / "drawer.js"
 LAYOUT_JS = STATIC / "js" / "layout.js"
-OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS, DRAWER_JS, LAYOUT_JS)
+THEATRE_JS = STATIC / "js" / "theatre.js"
+OUR_SCRIPTS = (APP_JS, GRAPH_JS, VISUAL_JS, DRAWER_JS, LAYOUT_JS, THEATRE_JS)
 FORBIDDEN = ("dead", "exploitable", "will run")
 TABLE_CLASSES = sorted({c for section in VISUAL_LANGUAGE.values() for e in section.values() for c in e["classes"]})
 
@@ -80,6 +81,7 @@ async def test_scripts_load_in_dependency_order(page):
         "/static/js/app.js",
         "/static/js/graph.js",
         "/static/js/drawer.js",
+        "/static/js/theatre.js",
     ]
 
 
@@ -116,6 +118,7 @@ async def test_legend_lists_every_entry_with_its_classes(page):
         ("/static/js/graph.js", "javascript"),
         ("/static/js/drawer.js", "javascript"),
         ("/static/js/layout.js", "javascript"),
+        ("/static/js/theatre.js", "javascript"),
         ("/static/vendor/cytoscape.min.js", "javascript"),
         ("/static/vendor/cytoscape.LICENSE", ""),
     ],
@@ -150,7 +153,7 @@ def test_app_js_reads_class_names_from_the_table():
         assert f'"{css_class}"' not in source, css_class
 
 
-@pytest.mark.parametrize("script", (GRAPH_JS, DRAWER_JS), ids=lambda p: p.name)
+@pytest.mark.parametrize("script", (GRAPH_JS, DRAWER_JS, THEATRE_JS), ids=lambda p: p.name)
 def test_scripts_never_assign_data_classes_by_hand(script):
     """Scripts may style a class but must not decide who gets it: that comes from visual.js."""
     source = script.read_text(encoding="utf-8")

@@ -9,6 +9,9 @@ Endpoints (P0, plus the P1 /operations route; report routes are not implemented 
 - POST /api/patients/sample               create the demo patient from samples/legacy_flask_requests.txt
 - GET  /api/patients/{id}                 declared graph + conflicts + OSV, as JSON
 - POST /api/patients/{id}/force-remove    blast radius of a hypothetical removal (R6)
+- GET  /api/patients/{id}/versions/{pkg}  release versions, marked by target wheel (Set pin list)
+- POST /api/patients/{id}/suggest         "Suggest a cure": candidate operations
+- GET  /api/patients/{id}/plans           built-in candidate plans (demo patient only)
 - POST /api/patients/{id}/operations      simulate remove_pin / set_pin / force_remove:
                                           edited manifest, exact diff, pip dry-run (R7)
 
@@ -64,6 +67,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from packaging.utils import canonicalize_name
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
@@ -91,7 +95,10 @@ from app.models import (
 )
 from app.osv import query_vulnerabilities
 from app.surgery.operations import OperationError, build_edited_manifest, compute_diff, unified_diff
-from app.surgery.worker import run_resolver
+from app.surgery.plans import DEMO_PLANS
+from app.surgery.suggest import suggest_cure
+from app.surgery.versions import VersionsUnavailable, fetch_versions
+from app.surgery.worker import FAIL_LABEL, OK_LABEL, TARGET_LABEL, run_resolver
 from app.validate import validate_manifest
 from app.visual import VISUAL_LANGUAGE
 
@@ -616,6 +623,9 @@ async def api_index() -> dict[str, Any]:
             "POST /api/patients/sample",
             "GET /api/patients/{id}",
             "POST /api/patients/{id}/force-remove",
+            "GET /api/patients/{id}/versions/{package}",
+            "POST /api/patients/{id}/suggest",
+            "GET /api/patients/{id}/plans",
             "POST /api/patients/{id}/operations",
         ],
     }
@@ -697,8 +707,11 @@ class RateLimiter:
 
 def _too_many(detail: str, seconds: float) -> HTTPException:
     return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(int(seconds + 0.999))})
-SURVIVES = "The patient survives: constraints satisfied - runtime not tested"
-DOES_NOT_SURVIVE = "The patient does not survive this surgery: pip found no installable set"
+SURVIVES = "The patient survives"
+DOES_NOT_SURVIVE = "The patient dies on the table"
+# Always shown with the verdict (principle 2: a constraint pass is not "the app runs").
+HONESTY_OK = OK_LABEL
+HONESTY_FAIL = f"Constraints not satisfied for {TARGET_LABEL} - runtime not tested"
 
 
 def _osv_counts(pv: Optional[PackageVulns], version: Optional[str]) -> dict[str, Any]:
@@ -802,6 +815,7 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
         "unified_diff": unified_diff(patient.text, edited.text),
         "resolution": resolution.model_dump(mode="json"),
         "verdict": SURVIVES if resolution.ok else DOES_NOT_SURVIVE,
+        "honesty": HONESTY_OK if resolution.ok else HONESTY_FAIL,
         "osv_before": osv_before,
         "osv_after": osv_after,
         "force_remove": impacts,
@@ -810,6 +824,58 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
             "total_seconds": round(time.perf_counter() - started, 2),
         },
     }
+
+# --- P1: the operating theatre helpers (versions, suggest a cure, demo plans) ----------
+
+VERSIONS_CONCURRENCY = 10
+
+
+@router.get("/api/patients/{patient_id}/versions/{package}")
+async def versions_route(patient_id: str, package: str, request: Request) -> dict[str, Any]:
+    """Release versions of an organ in this patient, newest first, marked by whether each
+    has a wheel for the target (for the drawer's "Set pin" list)."""
+    patient = _get_patient(request.app, patient_id)
+    analysis = await _ensure_analysis(request.app, patient)
+    name = canonicalize_name(package)
+    if name not in analysis.graph.graph:
+        raise HTTPException(status_code=404, detail=f"{name} is not an organ of this patient")
+    try:
+        index = await fetch_versions(name, _cache(request.app), _client(request.app))
+    except VersionsUnavailable as exc:
+        raise HTTPException(status_code=502, detail=f"The versions of {name} could not be listed: {exc}")
+    return index.as_json()
+
+
+@router.post("/api/patients/{patient_id}/suggest")
+async def suggest_route(patient_id: str, request: Request) -> dict[str, Any]:
+    """Suggested operations ("Suggest a cure"); see app/surgery/suggest.py for the rules."""
+    patient = _get_patient(request.app, patient_id)
+    analysis = await _ensure_analysis(request.app, patient)
+    wanted = list(dict.fromkeys(
+        [c.required for c in analysis.conflicts]
+        + [n.id for n in analysis.graph.nodes() if n.is_root and n.pinned_version is not None]
+    ))
+    sem = asyncio.Semaphore(VERSIONS_CONCURRENCY)
+    errors: dict[str, str] = {}
+
+    async def one(name: str):
+        async with sem:
+            try:
+                return await fetch_versions(name, _cache(request.app), _client(request.app))
+            except VersionsUnavailable as exc:
+                errors[name] = str(exc)
+                return None
+
+    indexes = dict(zip(wanted, await asyncio.gather(*(one(n) for n in wanted))))
+    return {"patient_id": patient.id, **suggest_cure(analysis.graph, analysis.conflicts, indexes, errors)}
+
+
+@router.get("/api/patients/{patient_id}/plans")
+async def plans_route(patient_id: str, request: Request) -> dict[str, Any]:
+    """Built-in candidate plans: only for the demo patient (the manifest as shipped)."""
+    patient = _get_patient(request.app, patient_id)
+    is_demo = patient.text == SAMPLE_PATH.read_text(encoding="utf-8")
+    return {"patient_id": patient.id, "demo": is_demo, "plans": DEMO_PLANS if is_demo else []}
 
 # --- app factory --------------------------------------------------------------------
 

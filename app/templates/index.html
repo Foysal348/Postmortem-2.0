@@ -16,6 +16,7 @@
   <script src="/static/js/app.js" defer></script>
   <script src="/static/js/graph.js" defer></script>
   <script src="/static/js/drawer.js" defer></script>
+  <script src="/static/js/theatre.js" defer></script>
 </head>
 <body class="no-patient">
   <a class="skip-link" href="#slab">Skip to the slab</a>
@@ -105,6 +106,31 @@
           <ul id="organ-list" class="organ-list"></ul>
         </nav>
       </div>
+      <section id="theatre" class="theatre" aria-labelledby="theatre-title">
+        <h3 id="theatre-title" tabindex="-1">Operating theatre</h3>
+        <p class="theatre-lede">Plan a surgery and let pip rehearse it for CPython 3.12, Linux x86_64. Add operations from an organ&rsquo;s drawer, or click <strong>Suggest a cure</strong>, then <strong>Operate</strong>. Your manifest is never changed.</p>
+        <div class="theatre-grid">
+          <div class="tray">
+            <h4 id="tray-title">Surgery tray <span id="tray-count" class="tray-count"></span></h4>
+            <p id="tray-empty" class="hint">The tray is empty. Open an organ and choose Set pin or Remove pin, or click Suggest a cure.</p>
+            <ol id="tray-list" class="tray-list" aria-labelledby="tray-title"></ol>
+            <p id="tray-label" class="hint" hidden></p>
+            <ul id="tray-notes" class="tray-notes"></ul>
+            <div class="actions theatre-actions">
+              <button id="suggest" class="btn btn-bone" type="button">Suggest a cure</button>
+              <button id="operate" class="btn btn-blood" type="button" disabled>Operate</button>
+              <button id="clear-tray" class="btn btn-bone btn-small" type="button" disabled>Clear the tray</button>
+            </div>
+            <div id="plans" class="plans" hidden>
+              <h4>Rehearsed plans for the demo patient</h4>
+              <ul id="plan-list" class="plan-list"></ul>
+              <button id="compare" class="btn btn-bone" type="button">Compare A vs B</button>
+            </div>
+            <p id="theatre-status" class="theatre-status"></p>
+          </div>
+          <div id="theatre-results" class="theatre-results"></div>
+        </div>
+      </section>
       <p id="patient-summary" class="summary"></p>
       <details id="refused" class="refused" hidden>
         <summary id="refused-title"></summary>
@@ -146,6 +172,16 @@
       <button id="force-remove" class="btn btn-blood" type="button">Force remove (hypothetical)</button>
       <p class="hint">Cuts this organ out on paper only, to show which packages declare it. Nothing changes on the server or in your manifest.</p>
       <p id="force-remove-error" class="drawer-error" role="alert" hidden></p>
+      <div class="drawer-surgery" aria-labelledby="drawer-surgery-title">
+        <p id="drawer-surgery-title" class="drawer-surgery-title">Prepare an operation</p>
+        <label for="pin-version">Set pin to version</label>
+        <select id="pin-version" disabled><option value="">Open an organ to list its versions</option></select>
+        <div class="drawer-surgery-buttons">
+          <button id="add-set-pin" class="btn btn-bone btn-small" type="button" disabled>Add &ldquo;Set pin&rdquo; to the tray</button>
+          <button id="add-remove-pin" class="btn btn-bone btn-small" type="button" disabled>Add &ldquo;Remove pin&rdquo; to the tray</button>
+        </div>
+        <p id="pin-note" class="hint"></p>
+      </div>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>

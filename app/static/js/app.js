@@ -78,7 +78,7 @@
 
   // One 400-unit segment per state; drawn twice so the scroll loops seamlessly.
   function segment(stateKey) {
-    if (stateKey === "steady") return beats([100, 100, 100, 100], 22);
+    if (stateKey === "steady" || stateKey === "survives") return beats([100, 100, 100, 100], 22);
     if (stateKey === "infected") return beats([58, 66, 54, 72, 60, 90], 19);
     if (stateKey === "weak") return beats([400 / 3, 400 / 3, 400 / 3], 7);
     if (stateKey === "arrhythmia") {
@@ -127,7 +127,7 @@
     });
     VL.ecg[stateKey].classes.forEach(function (c) { monitor.classList.add(c); });
     $("ecg-trace").setAttribute("d", ecgPath(stateKey));
-    var detail = ecgDetail(stateKey, payload);
+    var detail = typeof payload === "string" ? payload : ecgDetail(stateKey, payload);
     setText($("ecg-label"), detail ? VL.ecg[stateKey].label + " \u2014 " + detail : VL.ecg[stateKey].label);
   }
 
@@ -448,6 +448,9 @@
     ecgStateFor: ecgStateFor,
     reducedMotion: reducedMotion,
     announce: announce,
+    // The operating theatre shows its own result on the monitor, then hands it back.
+    setMonitor: function (stateKey, detail) { setEcg(stateKey, detail || ""); },
+    restoreMonitor: function () { setEcg(state.payload ? ecgStateFor(state.payload) : "idle", state.payload); },
     current: null
   };
 

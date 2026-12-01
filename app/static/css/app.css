@@ -20,6 +20,7 @@
   --ash-glow: rgba(188, 183, 176, 0.45);
   --fog: #a3acb6;
   --focus: #ffd98a;
+  --calm: #9fe6f2;   /* steady / survives: never the infection green */
   --font-display: "Pirata One", "Old English Text MT", Georgia, serif;
   --font-body: "Spectral", Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
@@ -137,7 +138,8 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .ecg-label::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.45rem; border-radius: 50%; background: var(--trace); box-shadow: 0 0 6px var(--trace); }
 
 .monitor.ecg-idle { --trace: #8d9893; --beat: 9s; }
-.monitor.ecg-steady { --trace: var(--ichor); --beat: 3.4s; }
+.monitor.ecg-steady { --trace: var(--calm); --beat: 3.4s; }
+.monitor.ecg-survives { --trace: var(--calm); --beat: 3.4s; }
 .monitor.ecg-weak { --trace: var(--fog); --beat: 4.8s; }
 .monitor.ecg-weak .ecg path { opacity: 0.8; }
 .monitor.ecg-infected { --trace: var(--amber); --beat: 1.8s; }
@@ -418,7 +420,8 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 /* heart monitor */
 .swatch-ecg { width: 36px; height: 20px; border-radius: 4px; border-width: 1px; background: #07110b linear-gradient(transparent 45%, currentColor 45% 55%, transparent 55%); }
 .swatch.ecg-idle { color: #8d9893; border-color: #8d9893; }
-.swatch.ecg-steady { color: var(--ichor); border-color: var(--ichor); }
+.swatch.ecg-steady { color: var(--calm); border-color: var(--calm); }
+.swatch.ecg-survives { color: var(--calm); border-color: var(--calm); }
 .swatch.ecg-weak { color: var(--fog); border-color: var(--fog); }
 .swatch.ecg-infected { color: var(--amber); border-color: var(--amber); }
 .swatch.ecg-arrhythmia { color: var(--blood); border-color: var(--blood); }
@@ -542,6 +545,88 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .swatch.fr-dimmed { opacity: 0.35; background: #e9e1cf; }
 .swatch.fr-severed { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 4px dashed var(--blood); }
 
+/* ---------- operating theatre ---------- */
+
+.theatre {
+  margin: 1.25rem 0 0;
+  padding: 1rem 1.1rem 1.2rem;
+  text-align: left;
+  border: 1px solid var(--slab-edge);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.28);
+}
+.theatre h3 { margin: 0 0 0.3rem; color: var(--bone); }
+.theatre h4 { margin: 0.2rem 0 0.4rem; font-size: 1.2rem; }
+.theatre-lede { margin: 0 0 0.8rem; color: var(--bone-dim); }
+.theatre-grid { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.tray-count { font-family: var(--font-body); font-size: 0.95rem; color: var(--bone-dim); }
+.tray-list { margin: 0.3rem 0; padding-left: 1.4rem; }
+.tray-item { margin: 0 0 0.45rem; }
+.tray-op { font-family: var(--font-mono); font-size: 0.92rem; margin-right: 0.5rem; overflow-wrap: anywhere; }
+.tray-reason { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
+.tray-notes { margin: 0.3rem 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--amber); }
+.tray-notes:empty { display: none; }
+.theatre-actions { justify-content: flex-start; margin: 0.6rem 0; }
+.theatre-status { min-height: 1.4em; color: var(--bone-dim); font-size: 0.92rem; }
+.plans { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid rgba(236, 228, 212, 0.12); }
+.plan-list { list-style: none; margin: 0 0 0.6rem; padding: 0; }
+.plan { margin: 0 0 0.6rem; }
+.plan-title { margin: 0; font-weight: 600; }
+.plan .hint { margin: 0.15rem 0 0.35rem; }
+
+.theatre-results { display: grid; gap: 1rem; }
+.theatre-results.compare { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+.result-card {
+  padding: 0.8rem 1rem;
+  border: 2px solid var(--slab-edge);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  animation: card-in 0.3s ease-out;
+}
+@keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
+.result-card h5 { margin: 0.7rem 0 0.25rem; font-family: var(--font-body); font-size: 1rem; font-weight: 600; color: var(--bone); }
+.result-card p { margin: 0.25rem 0; }
+.result-title { margin: 0 0 0.3rem; }
+.verdict { font-family: var(--font-display); font-size: 1.7rem; line-height: 1.2; }
+.honesty { font-size: 1rem; font-weight: 600; color: var(--bone); }
+.result-survives { border-color: var(--calm); box-shadow: 0 0 18px rgba(159, 230, 242, 0.18); }
+.result-survives .verdict { color: var(--calm); }
+.result-dies { border-color: var(--blood); }
+.result-dies .verdict { color: var(--blood); }
+.result-error .verdict { color: var(--amber); }
+.result-ops { font-size: 0.9rem; color: var(--bone-dim); overflow-wrap: anywhere; }
+.coroner-title { color: var(--bone-dim); font-size: 0.9rem; }
+.coroner {
+  margin: 0.2rem 0 0.5rem; padding: 0.5rem 0.7rem;
+  max-height: 16rem; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: 0.85rem; color: var(--bone);
+  background: rgba(0, 0, 0, 0.35); border-left: 3px solid var(--blood); border-radius: 4px;
+}
+.diff { list-style: none; margin: 0.2rem 0; padding: 0; font-family: var(--font-mono); font-size: 0.88rem; }
+.diff-line { padding: 0.1rem 0.4rem; border-radius: 3px; overflow-wrap: anywhere; }
+.diff-line del, .diff-line ins { text-decoration: none; }
+.diff-removed { color: var(--blood); background: rgba(255, 138, 138, 0.08); border-left: 3px solid var(--blood); }
+.diff-added { color: var(--calm); background: rgba(159, 230, 242, 0.08); border-left: 3px solid var(--calm); }
+.osv-totals { font-weight: 600; }
+.osv-changes, .resolved, .result-notes { margin: 0.2rem 0; padding-left: 1.2rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.resolved { font-family: var(--font-mono); font-size: 0.85rem; }
+.result-notes { color: var(--bone-dim); }
+
+/* drawer: prepare an operation */
+.drawer-surgery { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid rgba(236, 228, 212, 0.12); }
+.drawer-surgery-title { margin: 0 0 0.35rem; font-weight: 600; }
+.drawer-surgery label { display: block; font-size: 0.9rem; color: var(--bone-dim); margin-bottom: 0.2rem; }
+.drawer-surgery select {
+  width: 100%; padding: 0.35rem 0.4rem;
+  font: inherit; font-size: 0.9rem; color: var(--bone);
+  background: #141117; border: 1px solid var(--bone-dim); border-radius: 6px;
+}
+.drawer-surgery-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.45rem; }
+
+@media (max-width: 1000px) {
+  .theatre-grid { grid-template-columns: 1fr; }
+}
 /* ---------- footer ---------- */
 
 .footer { grid-area: foot; padding: 0.4rem 1.5rem 1rem; font-size: 0.85rem; color: var(--bone-dim); }

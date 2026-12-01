@@ -60,7 +60,8 @@ async def test_set_pin_urllib3_1_23_survives_with_an_exact_diff(api):
     assert "-urllib3==1.24.1\n+urllib3==1.23" in body["unified_diff"]
     assert body["edited_manifest"] == SAMPLE_PATH.read_text(encoding="utf-8").replace("urllib3==1.24.1", "urllib3==1.23")
     assert body["resolution"]["ok"] is True and body["resolution"]["label"] == OK_LABEL
-    assert body["verdict"].startswith("The patient survives") and "runtime not tested" in body["verdict"]
+    assert body["verdict"] == "The patient survives"
+    assert body["honesty"] == "Constraints satisfied - runtime not tested"
     assert resolver.calls[-1]["urllib3"] == "==1.23"
 
 
@@ -81,7 +82,8 @@ async def test_baseline_keeps_the_conflict_and_returns_pips_message(api):
     assert body["changed"] is False and all(d["type"] == "unchanged" for d in body["diff"])
     assert body["resolution"]["ok"] is False
     assert "Cannot install requests==2.19.0 and urllib3==1.24.1" in body["resolution"]["error"]
-    assert body["verdict"].startswith("The patient does not survive")
+    assert body["verdict"] == "The patient dies on the table"
+    assert body["honesty"].startswith("Constraints not satisfied") and body["honesty"].endswith("runtime not tested")
     assert body["osv_after"] is None
     assert resolver.calls[-1]["urllib3"] == "==1.24.1"
 

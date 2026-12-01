@@ -16,7 +16,9 @@ Sections:
            the "has-findings" infection ring, so neither fact is lost.
 - edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
            Unknown), else "normal".
-- ecg:     heart monitor states for the whole patient, see ecg_state().
+- ecg:     heart monitor states for the whole patient, see ecg_state(). "survives" is
+           only shown by the operating theatre after a constraint pass; ecg_state()
+           never returns it, because the uploaded patient itself is unchanged.
 - surgery: what-if classes after POST /api/patients/{id}/force-remove, see
            surgery_node_kind() and surgery_edge_kind(). Nothing changes on the
            server; the page only redraws the declared graph.
@@ -180,6 +182,15 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "legend": (
                 "Even rhythm: no conflicts, no unknowns and no known OSV records. "
                 "Not a guarantee."
+            ),
+        },
+        "survives": {
+            "classes": ["ecg-survives"],
+            "label": "Survives the surgery",
+            "legend": (
+                "Pale cyan, even trace after Operate: the planned edit passes the "
+                "resolver's constraints. A simulation: runtime not tested, and the "
+                "uploaded manifest is unchanged."
             ),
         },
         "weak": {
