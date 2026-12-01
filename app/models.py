@@ -545,7 +545,7 @@ class ValidationError(BaseModel):
 
     line_number: Optional[int] = Field(
         default=None,
-        description="Line number where the error occurred (0-indexed), or None for file-level errors",
+        description="1-based line number where the error occurred, or None for file-level errors",
     )
     message: str = Field(
         ...,
@@ -593,7 +593,7 @@ class ParsedRequirement(BaseModel):
         ..., description="The original requirement line from the manifest (for display/error reporting)"
     )
     line_number: int = Field(
-        ..., description="0-indexed line number in the manifest"
+        ..., description="1-based line number in the manifest"
     )
 
 

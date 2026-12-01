@@ -167,7 +167,7 @@ Flask==1.1.3"""
         assert len(result.requirements) == 1  # Only first accepted
         assert len(result.errors) == 1
         assert result.errors[0].reason == "duplicate"
-        assert result.errors[0].line_number == 1
+        assert result.errors[0].line_number == 2
 
     def test_duplicate_different_case(self):
         """Duplicates are detected even with different case."""
@@ -480,5 +480,5 @@ class TestEdgeCases:
 # Comment
 Werkzeug==0.14.1"""
         result = validate_manifest(text)
-        assert result.requirements[0].line_number == 0
-        assert result.requirements[1].line_number == 2
+        assert result.requirements[0].line_number == 1
+        assert result.requirements[1].line_number == 3

@@ -136,8 +136,14 @@ def _check_spec(new_spec: Optional[str], package: str) -> str:
 # --- operations -----------------------------------------------------------
 
 
-def apply_operation(text: str, op: Operation) -> tuple[str, str]:
-    """Apply one operation to the manifest text. Returns (new text, note)."""
+def apply_operation(text: str, op: Operation, newline: Optional[str] = None) -> tuple[str, str]:
+    """
+    Apply one operation to the manifest text. Returns (new text, note).
+
+    `newline` is the line ending of the original upload. build_edited_manifest passes
+    it so the style survives a step that empties the text (P7 found this: removing
+    the only line of a CRLF file and pinning it again produced LF).
+    """
     package = canonicalize_name(op.package or "")
     if not package:
         raise OperationError("Every operation needs a package name")
@@ -146,7 +152,7 @@ def apply_operation(text: str, op: Operation) -> tuple[str, str]:
             f"force_remove {package}: graph only (hypothetical removal); the manifest is unchanged"
         )
 
-    newline = _newline(text)
+    newline = newline or _newline(text)
     lines, trailing = _split(text)
     matches = [i for i, line in enumerate(lines) if (r := _requirement_of(line)) and canonicalize_name(r[0].name) == package]
 
@@ -156,9 +162,15 @@ def apply_operation(text: str, op: Operation) -> tuple[str, str]:
                 f"{package} is not listed in the manifest, so there is no line to remove. "
                 "Force remove it instead to see who declares it."
             )
-        kept = [line for i, line in enumerate(lines) if i not in set(matches)]
+        removed = set(matches)
+        kept_idx = [i for i in range(len(lines)) if i not in removed]
+        kept = [lines[i] for i in kept_idx]
         if not kept:
             trailing = False
+        elif kept_idx[-1] != len(lines) - 1:
+            # The old last line went away; the new last line keeps the line break it
+            # always had (P7 found '\nrequests' losing its blank first line).
+            trailing = True
         return _join(kept, newline, trailing), (
             f"remove_pin {package}: deleted {len(matches)} line(s); the resolver may still bring it back "
             "as a dependency of another package"
@@ -183,8 +195,9 @@ def build_edited_manifest(original_text: str, operations: list[Operation]) -> Ed
     """Apply operations in order and validate the result like an upload."""
     text = original_text
     notes = []
+    newline = _newline(original_text)
     for op in operations:
-        text, note = apply_operation(text, op)
+        text, note = apply_operation(text, op, newline)
         notes.append(note)
 
     before = validate_manifest(original_text)
@@ -197,14 +210,14 @@ def build_edited_manifest(original_text: str, operations: list[Operation]) -> Ed
     def refusals(source: str, result) -> set[tuple[str, str]]:
         lines = source.splitlines()
         return {
-            (e.reason, lines[e.line_number].strip() if e.line_number is not None and e.line_number < len(lines) else "")
+            (e.reason, lines[e.line_number - 1].strip() if e.line_number and e.line_number <= len(lines) else "")
             for e in result.errors
         }
 
     known = refusals(original_text, before)
     fresh = [
         e for e in after.errors
-        if (e.reason, text.splitlines()[e.line_number].strip() if e.line_number is not None else "") not in known
+        if (e.reason, text.splitlines()[e.line_number - 1].strip() if e.line_number else "") not in known
     ]
     if fresh:
         raise OperationError("The edit would add a refused line: " + "; ".join(e.message for e in fresh))

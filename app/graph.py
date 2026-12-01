@@ -83,6 +83,9 @@ class DeclaredGraph:
     graph: nx.DiGraph = field(default_factory=nx.DiGraph)
     roots: list[str] = field(default_factory=list)
     target_env: dict[str, str] = field(default_factory=lambda: dict(TARGET_ENV))
+    # Manifest lines whose environment marker does not apply to the target: they
+    # would not be installed there, so they are not in the graph (R3.1).
+    not_applicable: list[dict] = field(default_factory=list)
 
     def node(self, name: str) -> PackageNode:
         return self.graph.nodes[name]["node"]
@@ -128,6 +131,11 @@ def _unknown_evidence() -> Evidence:
     return Evidence(source=EvidenceSource.UNKNOWN, url=None, fetched_at=datetime.now())
 
 
+def root_applies(req: ParsedRequirement, env: Optional[dict[str, str]] = None) -> bool:
+    """Whether a manifest line's own environment marker applies to the target."""
+    return req.marker is None or marker_applies(req.marker, env if env is not None else TARGET_ENV)
+
+
 def build_declared_graph(
     roots: list[ParsedRequirement],
     metadata_lookup: MetadataLookup,
@@ -148,6 +156,16 @@ def build_declared_graph(
     # Pass 1: root nodes.
     for req in roots:
         name = req.canonical_name
+        if not root_applies(req, env):
+            # R3.1: e.g. `pywin32==306; sys_platform == "win32"` is not installed on
+            # the Linux target. No node, no metadata fetch, no OSV lookup.
+            dg.not_applicable.append({
+                "id": name,
+                "marker": req.marker,
+                "line_number": req.line_number,
+                "reason": f"Marker does not apply to the analysis target: {req.marker}",
+            })
+            continue
         if name in by_name:
             continue
         by_name[name] = req
@@ -385,7 +403,7 @@ async def build_declared_graph_async(
 
     unique: dict[str, ParsedRequirement] = {}
     for req in roots:
-        if req.pinned and req.canonical_name not in unique:
+        if req.pinned and root_applies(req) and req.canonical_name not in unique:
             unique[req.canonical_name] = req
     sem = asyncio.Semaphore(max(1, concurrency))
 

@@ -98,6 +98,8 @@ strong { font-weight: 600; }
   transform: translateY(-160%);
 }
 .skip-link:focus { transform: none; }
+/* The organ list exists only once a patient is on the slab. */
+body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 
 /* ---------- top bar ---------- */
 

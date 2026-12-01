@@ -53,6 +53,9 @@
   var opener = null;
   var surgery = null;
   var busy = false;
+  var forceSeq = 0;          // bumps on every new request and every cancel: stale answers are ignored
+  var forceAbort = null;
+  var FORCE_TIMEOUT_MS = 60000;
 
   function $(id) { return document.getElementById(id); }
   function quoted(label) { return "\u201c" + label + "\u201d"; }
@@ -274,7 +277,7 @@
 
   // ---------- open / close ----------
 
-  function render(node, cur) {
+  function render(node, cur, section) {
     var payload = cur.payload;
     var vulns = payload.vulnerabilities || {};
     var kind = V.nodeKind(node, vulns);
@@ -290,9 +293,12 @@
 
     var body = $("drawer-body");
     body.replaceChildren();
+    // Opened from a torn artery: the conflict comes first.
+    var conflictFirst = section === "conflict" && conflicts.length > 0;
+    if (conflictFirst) body.append(conflictSection(conflicts, node.id));
     body.append(chartSection(node, vulns, cur.requirements));
     if (kind === "unknown") body.append(fogSection(node));
-    if (conflicts.length) body.append(conflictSection(conflicts, node.id));
+    if (conflicts.length && !conflictFirst) body.append(conflictSection(conflicts, node.id));
     body.append(osvSection(node, vulns));
     body.append(edgeSection("Declared by",
       edges.filter(function (e) { return e && e.target === node.id; }),
@@ -314,14 +320,23 @@
     $("force-remove-error").hidden = true;
   }
 
-  function openDrawer(id, from) {
+  // Forget any force remove still in flight; its answer will be ignored.
+  function cancelForce() {
+    forceSeq += 1;
+    if (forceAbort) forceAbort.abort();
+    forceAbort = null;
+    busy = false;
+  }
+
+  function openDrawer(id, from, section) {
     var cur = PM.current;
     if (!cur) return;
     var node = findNode(cur.payload, id);
     if (!node) return;
     openId = id;
     opener = from || opener;
-    render(node, cur);
+    cancelForce();
+    render(node, cur, section);
     resetForceButton();
     $("drawer").hidden = false;
     $("drawer").scrollTop = 0;
@@ -352,6 +367,14 @@
     var cur = PM.current;
     if (busy || !openId || !cur) return;
     var target = openId;
+    var patientId = cur.patientId;
+    var mine = ++forceSeq;
+    var ctrl = new AbortController();
+    forceAbort = ctrl;
+    var timer = setTimeout(function () { ctrl.abort(); }, FORCE_TIMEOUT_MS);
+    function stale() {
+      return mine !== forceSeq || !PM.current || PM.current.patientId !== patientId;
+    }
     busy = true;
     $("force-remove").disabled = true;
     $("force-remove").textContent = "Sharpening the scalpel\u2026";
@@ -363,14 +386,23 @@
       res = await fetch("/api/patients/" + encodeURIComponent(cur.patientId) + "/force-remove", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ package: target })
+        body: JSON.stringify({ package: target }),
+        signal: ctrl.signal
       });
       try { body = await res.json(); } catch (err) { body = null; }
     } catch (err) {
-      failForce("The scalpel slipped: the server did not answer. Check that it is running, then click " +
-        quoted(FORCE_LABEL) + " again.");
+      clearTimeout(timer);
+      if (stale()) return;
+      failForce(err && err.name === "AbortError"
+        ? "The scalpel froze: no answer within 60 seconds. Click " + quoted(FORCE_LABEL) + " to try again."
+        : "The scalpel slipped: the server did not answer. Check that it is running, then click " +
+          quoted(FORCE_LABEL) + " again.");
       return;
     }
+    clearTimeout(timer);
+    // A newer request, another organ, or another patient: this answer is stale.
+    if (stale()) return;
+    forceAbort = null;
     if (res.status === 404) {
       failForce("The server no longer knows this patient (it may have restarted). Click " +
         quoted("Bring a different patient") + " and summon it again.");
@@ -458,11 +490,12 @@
 
   document.addEventListener("postmortem:organ-open", function (evt) {
     var d = evt.detail || {};
-    if (typeof d.id === "string") openDrawer(d.id, d.opener || null);
+    if (typeof d.id === "string") openDrawer(d.id, d.opener || null, d.section || null);
   });
 
   // A new or cleared patient never starts in the what-if view.
   function forget() {
+    cancelForce();
     restore(true);
     surgery = null;
     $("surgery-banner").hidden = true;

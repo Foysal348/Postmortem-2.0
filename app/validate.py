@@ -90,7 +90,8 @@ def validate_manifest(text: str) -> ValidationResult:
     seen_canonical_names: dict[str, int] = {}
 
     # Step 3-6: Per-line processing, normalization, duplicate detection, unpinned detection
-    for line_idx, line in enumerate(lines):
+    # Line numbers are 1-based, as an editor shows them (R1.2: name the offending line).
+    for line_idx, line in enumerate(lines, start=1):
         raw_line = line
         stripped = line.strip()
 
@@ -114,7 +115,7 @@ def validate_manifest(text: str) -> ValidationResult:
             result.errors.append(
                 ValidationError(
                     line_number=line_idx,
-                    message=f"Line {line_idx}: pip option not allowed: {stripped[:20]}...",
+                    message=f"pip option not allowed: {stripped[:20]}...",
                     reason="pip_option",
                 )
             )
@@ -127,7 +128,7 @@ def validate_manifest(text: str) -> ValidationResult:
             result.errors.append(
                 ValidationError(
                     line_number=line_idx,
-                    message=f"Line {line_idx}: invalid requirement: {str(e)}",
+                    message=f"invalid requirement: {str(e)}",
                     reason="parse_error",
                 )
             )
@@ -138,7 +139,7 @@ def validate_manifest(text: str) -> ValidationResult:
             result.errors.append(
                 ValidationError(
                     line_number=line_idx,
-                    message=f"Line {line_idx}: URL, VCS, or local path not allowed",
+                    message="URL, VCS, or local path not allowed",
                     reason="url_not_allowed",
                 )
             )
@@ -153,7 +154,7 @@ def validate_manifest(text: str) -> ValidationResult:
             result.errors.append(
                 ValidationError(
                     line_number=line_idx,
-                    message=f"Line {line_idx}: duplicate of line {other_line_idx}: {canonical_name}",
+                    message=f"duplicate of line {other_line_idx}: {canonical_name}",
                     reason="duplicate",
                 )
             )

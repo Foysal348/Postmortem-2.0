@@ -53,7 +53,7 @@ import json
 import os
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +71,7 @@ from app.cache import Cache, get_cache
 from app.graph import (
     DeclaredGraph,
     _pinned_version,
+    root_applies,
     PackageNotInGraph,
     build_declared_graph_async,
     detect_conflicts,
@@ -234,7 +235,7 @@ async def analyse(
     keys = list(dict.fromkeys(
         (r.canonical_name, str(v))
         for r in validation.requirements
-        if (v := _pinned_version(r)) is not None
+        if root_applies(r) and (v := _pinned_version(r)) is not None
     ))
 
     async def vulnerabilities() -> OSVResult:
@@ -421,6 +422,7 @@ def graph_json(patient: Patient) -> dict[str, Any]:
         "edges": edges,
         "conflicts": [c.model_dump(mode="json") for c in analysis.conflicts],
         "unknowns": unknowns,
+        "not_applicable": list(graph.not_applicable),
         "vulnerabilities": {n.id: _vulnerability_json(n, analysis.osv.get(n.id)) for n in graph.nodes()},
         "errors": [e.model_dump(mode="json") for e in patient.validation.errors],
         "summary": {
@@ -614,6 +616,7 @@ async def api_index() -> dict[str, Any]:
             "POST /api/patients/sample",
             "GET /api/patients/{id}",
             "POST /api/patients/{id}/force-remove",
+            "POST /api/patients/{id}/operations",
         ],
     }
 
@@ -656,6 +659,44 @@ async def force_remove_route(
 # --- P1: simulate operations (R7) --------------------------------------------------
 
 MAX_OPERATIONS = 10
+MAX_OPERATIONS_BODY_BYTES = 8 * 1024
+OPERATIONS_PER_MINUTE = 6  # per client address; each one may start a pip dry-run
+RATE_WINDOW_SECONDS = 60.0
+THEATRE_BUSY = (
+    "The operating theatre is occupied: another surgery (a pip dry-run) is running. "
+    "Wait a few seconds, then click Operate again."
+)
+
+
+class RateLimiter:
+    """
+    Sliding-window limit per client address, in memory (one process). Behind a proxy
+    such as Render, run uvicorn with --proxy-headers --forwarded-allow-ips so
+    request.client is the visitor, not the proxy.
+    """
+
+    def __init__(self, limit: int, window: float = RATE_WINDOW_SECONDS, clock: Callable[[], float] = time.monotonic,
+                 max_clients: int = 10_000) -> None:
+        self.limit, self.window, self.clock, self.max_clients = limit, window, clock, max_clients
+        self._hits: OrderedDict[str, deque] = OrderedDict()
+
+    def retry_after(self, client: str) -> Optional[float]:
+        """None and the request is counted, or the seconds to wait."""
+        now = self.clock()
+        hits = self._hits.pop(client, None) or deque()
+        while hits and now - hits[0] >= self.window:
+            hits.popleft()
+        self._hits[client] = hits
+        while len(self._hits) > self.max_clients:
+            self._hits.popitem(last=False)
+        if len(hits) >= self.limit:
+            return max(1.0, self.window - (now - hits[0]))
+        hits.append(now)
+        return None
+
+
+def _too_many(detail: str, seconds: float) -> HTTPException:
+    return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(int(seconds + 0.999))})
 SURVIVES = "The patient survives: constraints satisfied - runtime not tested"
 DOES_NOT_SURVIVE = "The patient does not survive this surgery: pip found no installable set"
 
@@ -693,8 +734,21 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
     up to three candidates by calling this once per candidate (R7.5).
     """
     patient = _get_patient(request.app, patient_id)
+    client = request.client.host if request.client else "unknown"
+    wait = request.app.state.operations_limiter.retry_after(client)
+    if wait is not None:
+        limit = request.app.state.operations_limiter.limit
+        raise _too_many(
+            f"Easy, doctor: {limit} operations from your address in the last minute and the ghosts need "
+            f"to rest. Wait {int(wait + 0.999)} s, then click Operate again.",
+            wait,
+        )
     try:
-        body = await request.json()
+        raw = await _read_capped_body(request, MAX_OPERATIONS_BODY_BYTES)
+    except _UploadError:
+        raise HTTPException(status_code=413, detail=f"The operation list is over {MAX_OPERATIONS_BODY_BYTES} bytes")
+    try:
+        body = json.loads(raw)
     except ValueError:
         raise HTTPException(status_code=422, detail="The body must be JSON")
     operations = _parse_operations(body)
@@ -713,9 +767,15 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
     except OperationError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    resolver_started = time.perf_counter()
-    resolution = await request.app.state.resolver(edited.requirements)
-    resolver_seconds = time.perf_counter() - resolver_started
+    # One resolver run at a time for the whole app: a second request gets a 429
+    # instead of queueing pip processes (each takes 3-12 s and up to 60 s).
+    slot: asyncio.Lock = request.app.state.resolver_slot
+    if slot.locked():
+        raise _too_many(THEATRE_BUSY, 5)
+    async with slot:
+        resolver_started = time.perf_counter()
+        resolution = await request.app.state.resolver(edited.requirements)
+        resolver_seconds = time.perf_counter() - resolver_started
 
     osv_before = {
         node.id: _osv_counts(analysis.osv.get(node.id), str(node.pinned_version))
@@ -761,6 +821,7 @@ def create_app(
     cache: Optional[Cache] = None,
     http_client: Optional[httpx.AsyncClient] = None,
     resolver: Optional[Resolver] = None,
+    operations_per_minute: int = OPERATIONS_PER_MINUTE,
 ) -> FastAPI:
     """
     Build the FastAPI app. Tests pass an in-memory Cache and an httpx client on a
@@ -792,6 +853,8 @@ def create_app(
     app.state.owns_http_client = False
     app.state.patients = PatientStore()
     app.state.resolver = resolver or run_resolver
+    app.state.resolver_slot = asyncio.Lock()
+    app.state.operations_limiter = RateLimiter(operations_per_minute)
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

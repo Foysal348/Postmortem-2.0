@@ -178,7 +178,8 @@ async def _stage1_pypi_json(
     try:
         # Try cache first (keyed by package + version)
         cache_key = f"{package_name}@{version}"
-        cached_response = cache.get_pypi_json(cache_key)
+        entry = cache.get_pypi_entry(cache_key)
+        cached_response, fetched_at = entry if entry is not None else (None, None)
 
         if cached_response is None:
             # Fetch from PyPI using versioned endpoint
@@ -186,7 +187,7 @@ async def _stage1_pypi_json(
 
             if response.status_code == 404:
                 # R2.9: Package or version not found on PyPI
-                cache.set_pypi_json(
+                fetched_at = cache.set_pypi_json(
                     cache_key,
                     {"error": "not_found"},
                     ttl_seconds=86400,  # Cache 404 for 24h
@@ -198,7 +199,7 @@ async def _stage1_pypi_json(
                     evidence=Evidence(
                         source=EvidenceSource.UNKNOWN,
                         url=url,
-                        fetched_at=datetime.now(),
+                        fetched_at=fetched_at or datetime.now(),
                     ),
                     error="not found on PyPI",
                 )
@@ -210,7 +211,7 @@ async def _stage1_pypi_json(
                 return _unknown(package_name, version, url, "invalid response from PyPI")
 
             # Cache the response
-            cache.set_pypi_json(cache_key, cached_response)
+            fetched_at = cache.set_pypi_json(cache_key, cached_response)
         else:
             # Check if this is a cached 404
             if isinstance(cached_response, dict) and cached_response.get("error") == "not_found":
@@ -221,7 +222,7 @@ async def _stage1_pypi_json(
                     evidence=Evidence(
                         source=EvidenceSource.UNKNOWN,
                         url=url,
-                        fetched_at=datetime.now(),
+                        fetched_at=fetched_at or datetime.now(),
                     ),
                     error="not found on PyPI",
                 )
@@ -242,6 +243,7 @@ async def _stage1_pypi_json(
                 package_name,
                 EvidenceSource.PYPI_JSON,
                 url,
+                fetched_at,
             )
 
             return MetadataResult(
@@ -251,7 +253,7 @@ async def _stage1_pypi_json(
                 evidence=Evidence(
                     source=EvidenceSource.PYPI_JSON,
                     url=url,
-                    fetched_at=datetime.now(),
+                    fetched_at=fetched_at or datetime.now(),
                 ),
                 error=None,
             )
@@ -384,7 +386,8 @@ async def _stage2_wheel_metadata(
     url = f"{PYPI_API_BASE}/{package_name}/{version}/json"
     cache_key = _wheel_metadata_cache_key(package_name, version)
     try:
-        cached = cache.get_pypi_json(cache_key)
+        entry = cache.get_pypi_entry(cache_key)
+        cached, fetched_at = entry if entry is not None else (None, None)
         if (
             isinstance(cached, dict)
             and isinstance(cached.get("requires_dist"), list)
@@ -410,7 +413,7 @@ async def _stage2_wheel_metadata(
                 return _unknown(package_name, version, evidence_url, "wheel METADATA unreadable")
 
             requires_dist_lines = _parse_metadata_requires_dist(metadata_text)
-            cache.set_pypi_json(cache_key, {"requires_dist": requires_dist_lines, "url": evidence_url})
+            fetched_at = cache.set_pypi_json(cache_key, {"requires_dist": requires_dist_lines, "url": evidence_url})
 
         # Even if requires_dist_lines is empty, that means 0 dependencies (not Unknown).
         edges = _parse_requires_dist(
@@ -418,6 +421,7 @@ async def _stage2_wheel_metadata(
             package_name,
             EvidenceSource.WHEEL_METADATA,
             evidence_url,
+            fetched_at,
         )
         return MetadataResult(
             package_name=package_name,
@@ -426,7 +430,7 @@ async def _stage2_wheel_metadata(
             evidence=Evidence(
                 source=EvidenceSource.WHEEL_METADATA,
                 url=evidence_url,
-                fetched_at=datetime.now(),
+                fetched_at=fetched_at or datetime.now(),
             ),
             error=None,
         )
@@ -511,6 +515,7 @@ def _parse_requires_dist(
     source_package: str,
     evidence_source: EvidenceSource,
     evidence_url: str,
+    fetched_at: Optional[datetime] = None,
 ) -> list[DependencyEdge]:
     """
     Parse a list of requires_dist lines into DependencyEdges.
@@ -553,7 +558,7 @@ def _parse_requires_dist(
                 evidence=Evidence(
                     source=evidence_source,
                     url=evidence_url,
-                    fetched_at=datetime.now(),
+                    fetched_at=fetched_at or datetime.now(),
                 ),
             )
 

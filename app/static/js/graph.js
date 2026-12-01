@@ -21,7 +21,9 @@
  * text) carry the same information.
  *
  * Clicking an organ, or activating its button in the organ list, dispatches
- *   "postmortem:organ-open"  detail = {id, opener}
+ *   "postmortem:organ-open"  detail = {id, opener, section}
+ * Clicking a torn artery (conflict vessel) opens its requirer with section "conflict",
+ * so the drawer shows the conflict first.
  * which drawer.js answers by opening the evidence drawer. drawer.js drives the
  * what-if view through window.PostMortem.graph (applySurgery, clearSurgery, fit,
  * focusOrgan).
@@ -52,6 +54,9 @@
     return all.concat(VL.surgery[kind].classes);
   }, []).join(" ");
   var REMOVED_CLASS = VL.surgery.removed.classes[0];
+  var DIMMED_CLASS = VL.surgery.bystander.classes[0];
+  // Organs and vessels the what-if view has cut out or dimmed: no motion at all.
+  function stilled(el) { return el.hasClass(REMOVED_CLASS) || el.hasClass(DIMMED_CLASS); }
 
   var cy = null;
   var current = null;
@@ -150,6 +155,7 @@
           source: e.source,
           target: e.target,
           pulse: kind === "conflict",
+          torn: kind === "conflict",
           label: kind === "conflict"
             ? "torn: needs " + (e.specifier || "?") + (target.version ? "\npinned " + target.version : "")
             : "",
@@ -419,9 +425,9 @@
     else node.removeClass(HIGHLIGHT);
   }
 
-  function openOrgan(id) {
+  function openOrgan(id, section) {
     document.dispatchEvent(new CustomEvent("postmortem:organ-open", {
-      detail: { id: id, opener: buttons[id] || null }
+      detail: { id: id, opener: buttons[id] || null, section: section || null }
     }));
   }
 
@@ -449,16 +455,18 @@
     lastFrame = t;
     cy.batch(function () {
       breathing.forEach(function (n) {
-        if (n.hasClass(REMOVED_CLASS)) return;
+        if (stilled(n)) return;
         var size = NODE_SIZE * (1 + BREATH_DEPTH * Math.sin((t / n.data("breath")) * 2 * Math.PI + n.data("phase")));
         n.style({ width: size, height: size });
       });
       fogged.forEach(function (n) {
+        if (stilled(n)) return;
         var k = 0.5 + 0.5 * Math.sin((t / FOG_PERIOD_MS) * 2 * Math.PI + n.data("phase"));
         n.style({ "underlay-opacity": 0.12 + 0.2 * k, "underlay-padding": 22 + 18 * k });
       });
       var beat = 0.5 + 0.5 * Math.sin((t / ARTERY_PERIOD_MS) * 2 * Math.PI);
       arteries.forEach(function (e) {
+        if (stilled(e)) return;
         e.style({ width: 5 + 3.5 * beat, "line-dash-offset": -((t / 35) % 46) });
       });
     });
@@ -542,7 +550,9 @@
           var edge = { source: e.data("source"), target: e.data("target") };
           e.addClass(V.surgeryEdgeClasses(VL, edge, result).join(" "));
         });
-        cy.getElementById(result.package).removeStyle("width height");
+        // Drop the motion bypass styles so the dimmed / cut-out stylesheet rules apply.
+        cy.nodes().filter(stilled).removeStyle("width height underlay-opacity underlay-padding");
+        cy.edges().filter(stilled).removeStyle("width line-dash-offset");
       });
       relayout();
       shake(cy.nodes().filter(function (n) { return V.surgeryNodeKind(n.id(), result) === "impacted"; }));
@@ -622,6 +632,9 @@
       syncList(selected.nonempty() ? selected[0].id() : null, false);
     });
     cy.on("tap", "node", function (evt) { openOrgan(evt.target.id()); });
+    cy.on("tap", "edge", function (evt) {
+      if (evt.target.data("torn") === true) openOrgan(evt.target.data("source"), "conflict");
+    });
     cy.on("select", "edge", function (evt) {
       syncList(null, false);
       PM.announce("Selected vessel: " + evt.target.data("text") + ".");

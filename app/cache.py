@@ -157,16 +157,10 @@ class Cache:
                 if should_close:
                     conn.close()
 
-    def get_pypi_json(self, package_name: str) -> Optional[dict]:
-        """
-        Fetch PyPI metadata from cache if fresh.
-
-        Args:
-            package_name: Canonical package name.
-
-        Returns:
-            Cached response dict if fresh and present, else None.
-        """
+    def _get_entry(self, table: str, key_column: str, key: str, stat: str) -> Optional[tuple[dict, datetime]]:
+        """(response, fetched_at) if a fresh entry exists, else None. fetched_at is
+        when the data was really fetched, so evidence shows that time (principle 1:
+        evidence over assumptions), not the time it was read from the cache."""
         with self._lock:
             if self._conn is not None:
                 conn = self._conn
@@ -174,41 +168,41 @@ class Cache:
             else:
                 conn = self._connect()
                 should_close = True
-
             try:
                 cursor = conn.cursor()
-
                 cursor.execute(
-                    "SELECT response_json, fetched_at, ttl_seconds FROM pypi_cache WHERE package_name = ?",
-                    (package_name,),
+                    f"SELECT response_json, fetched_at, ttl_seconds FROM {table} WHERE {key_column} = ?",
+                    (key,),
                 )
                 row = cursor.fetchone()
-
                 if row is None:
-                    self._stats["pypi_misses"] += 1
+                    self._stats[f"{stat}_misses"] += 1
                     return None
-
                 response_json, fetched_at_str, ttl_seconds = row
                 fetched_at = datetime.fromisoformat(fetched_at_str)
-
-                # Check if entry is still fresh
                 if datetime.now() - fetched_at < timedelta(seconds=ttl_seconds):
-                    self._stats["pypi_hits"] += 1
-                    return json.loads(response_json)
-                else:
-                    # Entry expired; delete it
-                    cursor.execute("DELETE FROM pypi_cache WHERE package_name = ?", (package_name,))
-                    conn.commit()
-                    self._stats["pypi_misses"] += 1
-                    return None
-
+                    self._stats[f"{stat}_hits"] += 1
+                    return json.loads(response_json), fetched_at
+                cursor.execute(f"DELETE FROM {table} WHERE {key_column} = ?", (key,))
+                conn.commit()
+                self._stats[f"{stat}_misses"] += 1
+                return None
             finally:
                 if should_close:
                     conn.close()
 
+    def get_pypi_entry(self, package_name: str) -> Optional[tuple[dict, datetime]]:
+        """Like get_pypi_json, plus the time the data was actually fetched."""
+        return self._get_entry("pypi_cache", "package_name", package_name, "pypi")
+
+    def get_pypi_json(self, package_name: str) -> Optional[dict]:
+        """Cached response dict if fresh and present, else None."""
+        entry = self.get_pypi_entry(package_name)
+        return None if entry is None else entry[0]
+
     def set_pypi_json(
         self, package_name: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
-    ) -> None:
+    ) -> datetime:
         """
         Store PyPI metadata in cache.
 
@@ -243,59 +237,20 @@ class Cache:
             finally:
                 if should_close:
                     conn.close()
+            return fetched_at
+
+    def get_osv_query_entry(self, query_hash: str) -> Optional[tuple[dict, datetime]]:
+        """Like get_osv_query, plus the time the data was actually fetched."""
+        return self._get_entry("osv_cache", "query_hash", query_hash, "osv_query")
 
     def get_osv_query(self, query_hash: str) -> Optional[dict]:
-        """
-        Fetch OSV batch query result from cache if fresh.
-
-        Args:
-            query_hash: Hash of the query request (e.g., SHA-256 of JSON).
-
-        Returns:
-            Cached response dict if fresh and present, else None.
-        """
-        with self._lock:
-            if self._conn is not None:
-                conn = self._conn
-                should_close = False
-            else:
-                conn = self._connect()
-                should_close = True
-
-            try:
-                cursor = conn.cursor()
-
-                cursor.execute(
-                    "SELECT response_json, fetched_at, ttl_seconds FROM osv_cache WHERE query_hash = ?",
-                    (query_hash,),
-                )
-                row = cursor.fetchone()
-
-                if row is None:
-                    self._stats["osv_query_misses"] += 1
-                    return None
-
-                response_json, fetched_at_str, ttl_seconds = row
-                fetched_at = datetime.fromisoformat(fetched_at_str)
-
-                # Check if entry is still fresh
-                if datetime.now() - fetched_at < timedelta(seconds=ttl_seconds):
-                    self._stats["osv_query_hits"] += 1
-                    return json.loads(response_json)
-                else:
-                    # Entry expired; delete it
-                    cursor.execute("DELETE FROM osv_cache WHERE query_hash = ?", (query_hash,))
-                    conn.commit()
-                    self._stats["osv_query_misses"] += 1
-                    return None
-
-            finally:
-                if should_close:
-                    conn.close()
+        """Cached response dict if fresh and present, else None."""
+        entry = self.get_osv_query_entry(query_hash)
+        return None if entry is None else entry[0]
 
     def set_osv_query(
         self, query_hash: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
-    ) -> None:
+    ) -> datetime:
         """
         Store OSV batch query result in cache.
 
@@ -330,59 +285,20 @@ class Cache:
             finally:
                 if should_close:
                     conn.close()
+            return fetched_at
+
+    def get_osv_details_entry(self, osv_id: str) -> Optional[tuple[dict, datetime]]:
+        """Like get_osv_details, plus the time the data was actually fetched."""
+        return self._get_entry("osv_details_cache", "osv_id", osv_id, "osv_details")
 
     def get_osv_details(self, osv_id: str) -> Optional[dict]:
-        """
-        Fetch OSV detail record from cache if fresh.
-
-        Args:
-            osv_id: OSV record ID (e.g., 'PYSEC-2024-123').
-
-        Returns:
-            Cached response dict if fresh and present, else None.
-        """
-        with self._lock:
-            if self._conn is not None:
-                conn = self._conn
-                should_close = False
-            else:
-                conn = self._connect()
-                should_close = True
-
-            try:
-                cursor = conn.cursor()
-
-                cursor.execute(
-                    "SELECT response_json, fetched_at, ttl_seconds FROM osv_details_cache WHERE osv_id = ?",
-                    (osv_id,),
-                )
-                row = cursor.fetchone()
-
-                if row is None:
-                    self._stats["osv_details_misses"] += 1
-                    return None
-
-                response_json, fetched_at_str, ttl_seconds = row
-                fetched_at = datetime.fromisoformat(fetched_at_str)
-
-                # Check if entry is still fresh
-                if datetime.now() - fetched_at < timedelta(seconds=ttl_seconds):
-                    self._stats["osv_details_hits"] += 1
-                    return json.loads(response_json)
-                else:
-                    # Entry expired; delete it
-                    cursor.execute("DELETE FROM osv_details_cache WHERE osv_id = ?", (osv_id,))
-                    conn.commit()
-                    self._stats["osv_details_misses"] += 1
-                    return None
-
-            finally:
-                if should_close:
-                    conn.close()
+        """Cached response dict if fresh and present, else None."""
+        entry = self.get_osv_details_entry(osv_id)
+        return None if entry is None else entry[0]
 
     def set_osv_details(
         self, osv_id: str, response: dict, ttl_seconds: int = DEFAULT_TTL_SECONDS
-    ) -> None:
+    ) -> datetime:
         """
         Store OSV detail record in cache.
 
@@ -417,6 +333,7 @@ class Cache:
             finally:
                 if should_close:
                     conn.close()
+            return fetched_at
 
     def clear_cache(self) -> None:
         """

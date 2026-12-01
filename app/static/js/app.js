@@ -194,7 +194,7 @@
     setText($("landing-message-text"), text);
     fillList($("landing-error-list"), errors || []);
     setText($("landing-message-next"), next);
-    announce(text + " " + next);
+    // role="alert" on the message announces it; no second copy in the live region.
   }
 
   function hideLandingMessage() { $("landing-message").hidden = true; }
@@ -336,7 +336,7 @@
       ? " Click " + quoted("Try the autopsy again") + ", or " + quoted("Back to the cold slab") + " to start over."
       : " Click " + quoted("Back to the cold slab") + " and summon the patient again.";
     setText($("loading-error"), text + next);
-    announce(text + next);
+    // role="alert" on the message announces it; no second copy in the live region.
     (canRetry ? $("retry") : $("back-from-loading")).focus();
   }
 

@@ -436,19 +436,18 @@ async def _batch_lookup(
 
 async def _fetch_detail(
     client: httpx.AsyncClient, cache: Cache, osv_id: str, sem: asyncio.Semaphore
-) -> dict:
-    """Return the full OSV record for osv_id (cache first). Raises on failure."""
-    cached = cache.get_osv_details(osv_id)
-    if isinstance(cached, dict):
-        return cached
+) -> tuple[dict, datetime]:
+    """(full OSV record, when it was fetched) for osv_id, cache first. Raises on failure."""
+    entry = cache.get_osv_details_entry(osv_id)
+    if entry is not None and isinstance(entry[0], dict):
+        return entry
     async with sem:
         response = await client.get(_detail_url(osv_id))
     response.raise_for_status()
     record = response.json()
     if not isinstance(record, dict):
         raise _OSVFailure("invalid response from OSV")
-    cache.set_osv_details(osv_id, record)
-    return record
+    return record, cache.set_osv_details(osv_id, record)
 
 
 def _unknown(name: str, version: str, reason: str, url: Optional[str], now: datetime) -> PackageVulns:
@@ -530,10 +529,13 @@ async def _query(
 
     # Batch ids: cache first, then querybatch for the rest (R2.5, R5.1).
     to_fetch: list[tuple[str, str]] = []
+    queried_at: dict[tuple[str, str], datetime] = {}  # real time of each batch lookup
     for key, qkey in query_keys.items():
-        cached = cache.get_osv_query(_query_hash(*qkey))
+        entry = cache.get_osv_query_entry(_query_hash(*qkey))
+        cached = entry[0] if entry is not None else None
         if isinstance(cached, dict) and isinstance(cached.get("ids"), list):
             ids_by_key[key] = [i for i in cached["ids"] if isinstance(i, str)]
+            queried_at[key] = entry[1]
         else:
             to_fetch.append(key)
 
@@ -547,7 +549,7 @@ async def _query(
                 continue
             unique = list(dict.fromkeys(ids[idx]))
             ids_by_key[key] = unique
-            cache.set_osv_query(_query_hash(*query_keys[key]), {"ids": unique})
+            queried_at[key] = cache.set_osv_query(_query_hash(*query_keys[key]), {"ids": unique})
 
     # Per-id details, once per distinct id (R5.1).
     distinct_ids = list(dict.fromkeys(i for ids in ids_by_key.values() for i in ids))
@@ -557,6 +559,7 @@ async def _query(
         return_exceptions=True,
     )
     records: dict[str, dict] = {}
+    record_times: dict[str, datetime] = {}
     detail_failures: dict[str, str] = {}
     for osv_id, outcome in zip(distinct_ids, outcomes):
         if isinstance(outcome, BaseException):
@@ -564,7 +567,7 @@ async def _query(
                 raise outcome  # e.g. CancelledError: do not swallow
             detail_failures[osv_id] = _failure_reason(outcome)
         else:
-            records[osv_id] = outcome
+            records[osv_id], record_times[osv_id] = outcome
 
     for key, ids in ids_by_key.items():
         name, version = query_keys[key]
@@ -577,7 +580,7 @@ async def _query(
             )
             per_package[key] = _unknown(key[0], key[1], reason, _detail_url(failed[0]), now)
             continue
-        advisories = [build_advisory(i, records[i], now) for i in ids]
+        advisories = [build_advisory(i, records[i], record_times[i]) for i in ids]
         findings = dedup_advisories(advisories)
         per_package[key] = PackageVulns(
             package_name=name,
@@ -588,7 +591,7 @@ async def _query(
             findings=findings,
             unknown_reason=None,
             label=found_label(len(advisories), len(findings)),
-            evidence=Evidence(source=EvidenceSource.OSV, url=OSV_QUERYBATCH_URL, fetched_at=now),
+            evidence=Evidence(source=EvidenceSource.OSV, url=OSV_QUERYBATCH_URL, fetched_at=queried_at.get(key, now)),
         )
 
     # Preserve input order.

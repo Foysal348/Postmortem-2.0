@@ -1,0 +1,18 @@
+# Render blueprint for PostMortem 2.0 (free web service). Prepared, not yet deployed.
+# The free instance sleeps when idle and its disk is wiped on restart: the cache lives
+# in /tmp and is rebuilt on the first request after a wake-up (warm it before judging).
+services:
+  - type: web
+    name: postmortem
+    runtime: python
+    plan: free
+    buildCommand: pip install uv==0.12.17 && uv sync --frozen --no-dev
+    # --proxy-headers / --forwarded-allow-ips: Render's proxy sets X-Forwarded-For, so the
+    # per-address rate limit on /operations sees the visitor, not the proxy.
+    startCommand: uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"
+    healthCheckPath: /api
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: POSTMORTEM_CACHE_DB
+        value: /tmp/postmortem-cache.db
