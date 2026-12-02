@@ -35,7 +35,7 @@ The glossary includes the strict definitions from the product brief, because the
 - **PEP 508**: The Python requirement specification standard. PostMortem accepts only the `name[extras] specifier [; marker]` subset.
 - **PEP 503**: The distribution-name normalization standard (for example, `Flask`, `flask` and `FLASK` are one package).
 - **Wheel METADATA**: The `.dist-info/METADATA` file inside a wheel, read for `Requires-Dist`; the package is never executed.
-- **Target environment**: The single recorded environment that markers are evaluated against — CPython 3.12, Linux x86_64.
+- **Target environment**: The single recorded environment that markers are evaluated against — CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17). Product decision (1 Dec 2026): the platform stays manylinux2014 (glibc 2.17); on newer Linux (glibc 2.28+), pip may pick a newer release with different findings.
 - **Environment markers**: PEP 508 markers evaluated against the target environment to include or exclude requirements.
 - **Extras**: Optional dependency groups in PEP 508. Requirements guarded by unrequested extras are dropped.
 - **OSV**: The Open Source Vulnerabilities database, queried in batch with per-id detail fetches.

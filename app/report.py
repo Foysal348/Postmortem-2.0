@@ -61,7 +61,7 @@ from app.models import (
     ValidationError,
 )
 
-DEFAULT_TARGET_LABEL = "CPython 3.12, Linux x86_64"
+DEFAULT_TARGET_LABEL = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
 DEFAULT_GRAPH_LABEL = (
     "Declared graph from the manifest and package metadata, evaluated for one target "
     "environment. Not a resolver result and not proof that the app runs."
@@ -74,8 +74,9 @@ OSV_LINK = "https://osv.dev/vulnerability/{}"
 
 ASSUMED_DEFINITION = (
     "Assumed: a package the manifest does not pin is examined at the newest release its "
-    "declared specifier allows (not yanked, with a CPython 3.12 Linux wheel), which is an "
-    "assumption and not pip's resolution, so such an organ is at best unpinned-ok, never healthy."
+    "declared specifier allows (not yanked, with a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)), which is an "
+    "assumption and not pip's resolution, so such an organ is at best unpinned-ok, never healthy. "
+    "On newer Linux (glibc 2.28+), pip may pick a newer release with different findings."
 )
 UNPINNED_OK_MEANING = (
     "Assumed version (not pinned): metadata recovered, no conflict and no known OSV record "

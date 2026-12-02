@@ -61,7 +61,7 @@ async def test_shell_has_top_bar_loading_and_live_region(page):
         assert f'id="{element_id}"' in page, element_id
     assert 'aria-live="polite"' in page
     assert 'class="skip-link" href="#slab"' in page
-    assert "CPython 3.12, Linux x86_64" in page
+    assert "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)" in page
 
 
 async def test_organ_map_has_zoom_controls_and_an_organ_list(page):

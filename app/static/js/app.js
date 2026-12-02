@@ -31,7 +31,7 @@
     "Reading wheel METADATA by candlelight\u2026",
     "Asking OSV which wounds are already on record\u2026",
     "Tracing arteries for torn constraints\u2026",
-    "Checking every organ against CPython 3.12, Linux x86_64\u2026"
+    "Checking every organ against CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)\u2026"
   ];
 
   var VL = JSON.parse(document.getElementById("visual-language").textContent);

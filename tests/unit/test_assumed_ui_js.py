@@ -115,7 +115,7 @@ def _node(node_id, status, version, *, source="pinned", spec=None, version_url=N
 
 A = "assumed-latest"
 PAYLOAD = {
-    "target_environment_label": "CPython 3.12, Linux x86_64",
+    "target_environment_label": "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)",
     "nodes": [
         _node("flask", "healthy", "0.12.2"),
         _node("six", "unpinned-ok", "1.17.0", source=A, spec=">=1.10", version_url="https://pypi.org/simple/six/",
@@ -198,3 +198,12 @@ def test_pinned_organ_has_no_assumed_text(ui):
     flask = ui["drawers"]["flask"]
     assert flask["title"] == "flask 0.12.2"
     assert flask["assumedLines"] == [] and "Assumed" not in flask["body"]
+
+
+GLIBC_LINE = "On newer Linux (glibc 2.28+), pip may pick a newer release with different findings."
+
+
+def test_assumed_drawer_warns_about_newer_glibc_and_pinned_drawer_does_not(ui):
+    assert GLIBC_LINE in ui["drawers"]["six"]["body"]
+    assert GLIBC_LINE in ui["drawers"]["idna"]["body"]
+    assert GLIBC_LINE not in ui["drawers"]["flask"]["body"]

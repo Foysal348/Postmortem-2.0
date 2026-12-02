@@ -4,7 +4,7 @@ Self-autopsy: run PostMortem's own analysis on this repository's dependencies.
 1. `uv export` turns uv.lock into a requirements.txt (runtime dependencies only, exact
    pins, markers kept, no hashes, without the project itself).
 2. That text goes through the same pipeline as an upload: validate_manifest, metadata
-   recovery, the declared graph for CPython 3.12 / Linux x86_64, conflict detection
+   recovery, the declared graph for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17), conflict detection
    and OSV (app.main.analyse). Live PyPI and OSV, through the usual cache.
 3. docs/self-autopsy.md gets the result: organs by status, torn arteries, Unknowns,
    lines whose marker does not apply to the target, and known OSV findings with ids.

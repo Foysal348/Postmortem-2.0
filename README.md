@@ -38,7 +38,7 @@ Optional: set `POSTMORTEM_CACHE_DB` to choose where the SQLite cache of PyPI and
 **Diagnose**
 - Strict input validator. It accepts only `name[extras] specifier [; marker]` lines and refuses `-r`, `-c`, `-e`, `--index-url`, URLs, VCS references and local paths, naming the line.
 - Metadata recovery in three stages: PyPI JSON for the exact pinned version, then the wheel's `.dist-info/METADATA` (read, never executed), then **Unknown**. Flask 0.12.2 is the real case: its PyPI JSON lists no dependencies, but its wheel does.
-- A declared graph evaluated for one fixed target, CPython 3.12 on Linux x86_64. Manifest lines whose marker does not apply to that target are listed as "not installed on the target".
+- A declared graph evaluated for one fixed target, CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17). Manifest lines whose marker does not apply to that target are listed as "not installed on the target".
 - Conflict detection with `packaging` specifier semantics. The demo shows a torn artery: `requests==2.19.0` needs `urllib3<1.24,>=1.21.1`, but the file pins `urllib3==1.24.1`.
 - Known OSV findings from the OSV batch and detail APIs, showing the raw record count and the count after alias deduplication. Severity comes only from `database_specific.severity` or a CVSS v3 vector; anything else is "severity unknown".
 - An evidence drawer for every organ: the source (PyPI JSON, wheel METADATA, OSV record id, pip report), its URL and when it was fetched.
@@ -66,6 +66,11 @@ From [`.kiro/steering/principles.md`](.kiro/steering/principles.md). The UI copy
 4. **Decoration serves decision.** Every visual effect encodes severity, conflict or uncertainty.
 
 Other terms are kept separate in the same way. A known OSV finding is not proof of exploitability, and "no known OSV records" does not mean safe. The graph on screen is a declared graph, not a resolved one.
+
+## Limitations
+
+- The analysis target is fixed: CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17). Wheel choices for assumed versions and the resolver's `--platform manylinux2014_x86_64` both follow it.
+- On newer Linux (glibc 2.28+), pip may pick a newer release with different findings.
 
 ## How Kiro was used
 

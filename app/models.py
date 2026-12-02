@@ -264,7 +264,7 @@ class DependencyEdge(BaseModel):
     )
     marker_applies: bool = Field(
         ...,
-        description="Whether the marker evaluated true in the target environment (CPython 3.12, Linux x86_64)",
+        description="Whether the marker evaluated true in the target environment (CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17))",
     )
     evidence: Evidence = Field(
         ...,
@@ -740,7 +740,7 @@ class ReportSummary(BaseModel):
     patient_id: str = Field(..., description="Session id of the patient")
     patient_name: Optional[str] = Field(default=None, description="Display name, if any")
     generated_at: datetime = Field(..., description="When the report was generated (UTC)")
-    target_environment_label: str = Field(..., description="e.g. 'CPython 3.12, Linux x86_64'")
+    target_environment_label: str = Field(..., description="e.g. 'CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)'")
     target_environment: dict[str, str] = Field(default_factory=dict, description="PEP 508 marker values used")
     graph_kind: str = Field(default="declared", description="Always 'declared' for the analysis graph")
     graph_label: str = Field(..., description="Honest label: not a resolver result, not proof the app runs")

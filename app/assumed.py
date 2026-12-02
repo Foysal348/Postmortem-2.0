@@ -3,7 +3,7 @@ Assumed-latest version selection (R10.1). Pure: no I/O.
 
 When a root is Unpinned, or a transitive dependency is not pinned in the manifest,
 PostMortem may choose an Assumed version for it: the newest release that
-- has a wheel pip could pick for CPython 3.12 manylinux x86_64 (`ReleaseInfo.target_wheel`),
+- has a wheel pip could pick for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17) (`ReleaseInfo.target_wheel`),
 - is not yanked,
 - satisfies every declared specifier known for the package, and
 - is not a pre-release, unless a specifier names a pre-release.
@@ -113,4 +113,4 @@ def choose_assumed_version(index: VersionIndex, specifiers: Sequence[SpecifierLi
 def reason_no_choice(name: str, specifiers: Sequence[SpecifierLike]) -> str:
     """Unknown reason shown when `choose_assumed_version` returned None."""
     text = _text(_parse(specifiers)) or "any version"
-    return f"No release of {name} with a CPython 3.12 Linux wheel satisfies {text}"
+    return f"No release of {name} with a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17) satisfies {text}"

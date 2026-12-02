@@ -55,8 +55,9 @@
       "Click \u201c" + FORCE_LABEL + "\u201d to see who leans on it."
   };
   var ASSUMED_NOTE = "Your manifest does not pin this package, so the slab examined the newest release " +
-    "on PyPI that satisfies the declared specifier, is not yanked and has a CPython 3.12 Linux wheel. " +
+    "on PyPI that satisfies the declared specifier, is not yanked and has a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17). " +
     "An assumption, not pip's resolution: pip may pick another version.";
+  var GLIBC_NOTE = "On newer Linux (glibc 2.28+), pip may pick a newer release with different findings.";
 
   var openId = null;
   var opener = null;
@@ -183,6 +184,7 @@
     var s = section("Assumed version");
     s.append(line("ev-assumed", assumedLabel(node) + "."));
     s.append(line("ev-note", ASSUMED_NOTE));
+    s.append(line("ev-note", GLIBC_NOTE));
     s.append(line("ev-note", "Where the release list came from:"));
     s.append(evidenceRows(node.version_evidence));
     return s;

@@ -108,5 +108,5 @@ def test_missing_index_url_becomes_none():
 
 
 def test_reason_no_choice_text():
-    assert reason_no_choice("demo", []) == "No release of demo with a CPython 3.12 Linux wheel satisfies any version"
-    assert reason_no_choice("demo", [">=2", "bad!!"]) == "No release of demo with a CPython 3.12 Linux wheel satisfies >=2"
+    assert reason_no_choice("demo", []) == "No release of demo with a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17) satisfies any version"
+    assert reason_no_choice("demo", [">=2", "bad!!"]) == "No release of demo with a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17) satisfies >=2"

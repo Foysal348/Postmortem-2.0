@@ -43,7 +43,7 @@ def make_payload():
         "graph_kind": "declared",
         "graph_label": "Declared graph ... Not a resolver result and not proof that the app runs.",
         "target_environment": {"python_version": "3.12", "sys_platform": "linux"},
-        "target_environment_label": "CPython 3.12, Linux x86_64",
+        "target_environment_label": "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)",
         "nodes": [
             node("requests", "conflict", version="2.19.0",
                  evidence=ev("pypi-json", "https://pypi.org/pypi/requests/2.19.0/json")),
@@ -395,3 +395,19 @@ def test_property_every_finding_id_and_unknown_appears_in_both(findings, unknown
     for n, r in unknowns.items():
         assert code(n) in md and n in strings and r in strings
     assert SurgeryReport.model_validate_json(js) == report
+
+
+GLIBC_LINE = "On newer Linux (glibc 2.28+), pip may pick a newer release with different findings."
+TARGET_LABEL = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
+
+
+def test_report_states_the_explicit_target_and_the_newer_glibc_caveat():
+    payload = make_assumed_payload()
+    del payload["target_environment_label"]  # the default label is the explicit one too
+    md, js = export_report(payload, None, NOW)
+    data = json.loads(js)
+    assert f"- Target environment: {TARGET_LABEL}" in md
+    assert data["summary"]["target_environment_label"] == TARGET_LABEL
+    summary = md[md.index("## Patient summary"):md.index("### Refused lines")]
+    assert GLIBC_LINE in summary
+    assert GLIBC_LINE in data["summary"]["assumed_definition"]

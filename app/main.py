@@ -138,7 +138,7 @@ LEGEND_SECTIONS = [
     ("surgery", "Force remove (what-if)"),
 ]
 
-TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64"
+TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
 GRAPH_LABEL = (
     "Declared graph from the manifest and package metadata, evaluated for one target "
     "environment. Not a resolver result and not proof that the app runs."

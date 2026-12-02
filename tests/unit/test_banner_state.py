@@ -114,7 +114,7 @@ async function cut(id) { open(id); byId["force-remove"].click(); await tick(); a
 """
 
 PAYLOAD = {
-    "target_environment_label": "CPython 3.12, Linux x86_64",
+    "target_environment_label": "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)",
     "nodes": [
         {"id": "requests", "version": "2.19.0", "requested_spec": "==2.19.0", "is_root": True,
          "status": "conflict", "unknown_reason": None, "metadata": {"status": "recovered"},

@@ -3,7 +3,7 @@
 Generated 2026-12-01 11:25 by `scripts/self_autopsy.py` (Kiro hook `.kiro/hooks/self-autopsy.json`) in 10.2 s.
 
 - **Patient:** `uv export` of `uv.lock`, runtime dependencies only (43 requirement lines, 0 refused).
-- **Analysed for:** CPython 3.12, Linux x86_64.
+- **Analysed for:** CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17).
 - **Kind of graph:** a declared graph from the manifest and package metadata. Not a resolver result, and not proof that the app runs.
 
 ## Organs by status

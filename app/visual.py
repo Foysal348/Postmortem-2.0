@@ -147,8 +147,8 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "classes": ["edge-normal"],
             "label": "Vessel",
             "legend": (
-                "Declared requirement whose marker applies to the analysis target "
-                "(CPython 3.12, Linux x86_64)."
+                "Declared requirement whose marker applies to the analysis target: "
+                "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)."
             ),
         },
         "conflict": {

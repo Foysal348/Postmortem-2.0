@@ -384,7 +384,7 @@
   async function operate(title, ops) {
     var mine = ++seq;
     setBusy(true);
-    status("In surgery: pip rehearses " + plural(ops.length, "operation", "operations") + " for CPython 3.12, Linux x86_64\u2026");
+    status("In surgery: pip rehearses " + plural(ops.length, "operation", "operations") + " for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)\u2026");
     var r = await api("/operations", { method: "POST", body: JSON.stringify({ operations: ops }) });
     if (mine !== seq) return null;
     setBusy(false);

@@ -283,7 +283,7 @@ async def test_sample_graph_shape(api):
     assert graph["graph_kind"] == "declared"
     env = graph["target_environment"]
     assert (env["python_version"], env["platform_system"], env["platform_machine"]) == ("3.12", "Linux", "x86_64")
-    assert graph["target_environment_label"] == "CPython 3.12, Linux x86_64"
+    assert graph["target_environment_label"] == "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
 
     # R4.1 demo conflict: requests==2.19.0 requires urllib3<1.24,>=1.21.1; manifest pins 1.24.1
     assert graph["conflicts"] == [
@@ -430,7 +430,7 @@ async def test_api_index(api):
     assert res.status_code == 200
     body = res.json()
     assert body["name"] == "PostMortem 2.0"
-    assert body["target_environment"] == "CPython 3.12, Linux x86_64"
+    assert body["target_environment"] == "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
     assert "GET /api/patients/{id}" in body["endpoints"]
 
 
@@ -440,5 +440,5 @@ async def test_index_serves_the_page(api):
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/html")
     assert "<h1>PostMortem 2.0</h1>" in res.text
-    assert "CPython 3.12, Linux x86_64" in res.text
+    assert "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)" in res.text
     assert 'href="/api"' in res.text

@@ -3,7 +3,7 @@ Declared dependency graph for PostMortem 2.0 (R3, R4, R6).
 
 This module builds the *declared* graph: manifest roots plus the dependency edges
 recovered from package metadata, evaluated for ONE fixed analysis target
-(CPython 3.12, Linux x86_64). It is not a resolved graph and does not prove anything
+(CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)). It is not a resolved graph and does not prove anything
 about what pip would install.
 
 Semantics of the declared graph:

@@ -119,7 +119,7 @@ async def test_upload_validates_the_sample(patient):
 
 async def test_the_known_conflict_is_detected_with_evidence(patient):
     _, _, payload = patient
-    assert payload["target_environment_label"] == "CPython 3.12, Linux x86_64"
+    assert payload["target_environment_label"] == "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
     assert payload["graph_kind"] == "declared"
     assert "Not a resolver result" in payload["graph_label"]
     assert len(payload["conflicts"]) == 1
