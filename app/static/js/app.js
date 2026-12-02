@@ -25,7 +25,7 @@
   var MAX_BYTES = 64 * 1024;
   var GRAPH_TIMEOUT_MS = 150000;
   var DEMO_NAME = "Demo patient \u00b7 legacy_flask_requests.txt";
-  var STATUS_ORDER = ["conflict", "vulnerable", "unknown", "healthy"];
+  var STATUS_ORDER = ["conflict", "vulnerable", "unknown", "unpinned-ok", "healthy"];
   var LOADING_LINES = [
     "Exhuming metadata from PyPI\u2026",
     "Reading wheel METADATA by candlelight\u2026",
@@ -114,7 +114,13 @@
       return plural(nodes.filter(hasFindings).length, "organ", "organs") + " with known OSV findings";
     }
     if (stateKey === "weak") {
-      return plural(nodes.filter(function (n) { return n.status !== "healthy"; }).length, "organ", "organs") + " in the fog";
+      // Unpinned-ok organs weaken the signal like Unknown ones, but they are not fog.
+      var assumed = nodes.filter(function (n) { return n.status === "unpinned-ok"; }).length;
+      var fog = nodes.filter(function (n) { return n.status !== "healthy" && n.status !== "unpinned-ok"; }).length;
+      var parts = [];
+      if (fog > 0 || assumed === 0) parts.push(plural(fog, "organ", "organs") + " in the fog");
+      if (assumed > 0) parts.push(plural(assumed, "organ", "organs") + " on an assumed version, not pinned");
+      return parts.join(", ");
     }
     if (stateKey === "steady") return plural(nodes.length, "organ", "organs") + ", not a guarantee";
     return "";
@@ -354,7 +360,8 @@
       plural(Number(summary.edge_count || 0), "vessel", "vessels") + ", analysed for " +
       (payload.target_environment_label || "the target environment") + ": " +
       plural(Number(summary.conflict_count || 0), "torn artery", "torn arteries") + ", " +
-      Number(summary.unknown_count || 0) + " in the fog.");
+      Number(summary.unknown_count || 0) + " in the fog, " +
+      Number(counts["unpinned-ok"] || 0) + " on an assumed version (not pinned).");
 
     var refused = $("refused");
     refused.hidden = state.errors.length === 0;

@@ -53,7 +53,7 @@
         <p class="dropzone-title">Drop a <code>requirements.txt</code> here</p>
         <p>or <button id="choose-file" class="btn btn-bone" type="button">Choose a file</button></p>
         <input id="file-input" type="file" accept=".txt,text/plain" hidden>
-        <p class="hint">Up to 64 KB and 200 requirement lines. Use exact pins like <code>flask==0.12.2</code> (unpinned lines become Unknown); no URLs, paths or pip options. Uploads stay in server memory only and are never written to disk.</p>
+        <p class="hint">Up to 64 KB and 200 requirement lines. Exact pins like <code>flask==0.12.2</code> are examined as written; unpinned lines are examined at an assumed newest version (dashed border) when one can be chosen, else they stay Unknown. No URLs, paths or pip options. Uploads stay in server memory only and are never written to disk.</p>
       </div>
       <div id="landing-message" class="message" role="alert" hidden>
         <p id="landing-message-text" class="message-title"></p>
@@ -152,7 +152,7 @@
   <aside class="legend" aria-labelledby="legend-title">
     <details id="legend-details" open>
       <summary><h2 id="legend-title">Legend</h2></summary>
-      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status: conflicts and critical or high findings breathe fastest and glow brightest, moderate and low findings slower, unknown severity slowest, and healthy organs stay dim and almost still. Unknown organs drift in fog instead of breathing. With reduced motion, the colours, shapes and labels carry the same information.</p>
+      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status: conflicts and critical or high findings breathe fastest and glow brightest, moderate and low findings slower, unknown severity slowest, and healthy organs stay dim and almost still. Unknown organs drift in fog instead of breathing. A dashed border means the version is assumed, not pinned; such an organ is at best &ldquo;unpinned, assumed OK&rdquo;, calmer than fog but never healthy. With reduced motion, the colours, shapes and labels carry the same information.</p>
       {% for key, title in legend_sections %}
       <h3>{{ title }}</h3>
       <ul class="legend-list legend-{{ key }}">

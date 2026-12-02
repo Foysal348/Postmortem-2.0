@@ -6,6 +6,9 @@
  * Which classes an element gets comes from window.PostMortemVisual (the mirror of
  * app/visual.py) and the VISUAL_LANGUAGE table; this file only says how each class
  * looks. Text goes in with textContent only; Cytoscape draws labels on a canvas.
+ * An organ with an Assumed version (version_source "assumed-latest", R10.2) gets a
+ * dashed border on the canvas, "(assumed)" in its label, and "Assumed <version>
+ * (newest allowed by <spec>)" in the organ list, so it never reads as a pin.
  *
  * Layout and fit come from window.PostMortemLayout (static/js/layout.js), a pure
  * module tested under Node: requirers above what they require, wide layers wrapped
@@ -16,7 +19,8 @@
  *
  * Motion encodes data: the breathing period comes from the table through
  * PostMortemVisual.nodeBreathMs (status, and the worst known severity for infected
- * organs), healthy organs barely breathe (STILL_DEPTH), Unknown organs drift in fog, conflict edges pulse, and after a force
+ * organs), healthy organs barely breathe (STILL_DEPTH), unpinned-ok organs breathe
+ * slowly, Unknown organs drift in fog, conflict edges pulse, and after a force
  * remove the dependents that declare the removed package shake once. All of it stops
  * under prefers-reduced-motion; the static styles (shape, colour, thick outline,
  * text) carry the same information.
@@ -37,7 +41,7 @@
   var PM = window.PostMortem;
   var VL = PM.visualLanguage;
 
-  var KIND_ORDER = ["conflict", "vulnerable", "vulnerable-unknown-severity", "unknown", "healthy"];
+  var KIND_ORDER = ["conflict", "vulnerable", "vulnerable-unknown-severity", "unknown", "unpinned-ok", "healthy"];
   var NODE_SIZE = 88;
   var NODE_FONT = 17;               // base label sizes in model units; layout.js raises them
   var EDGE_FONT = 14;               // so they render >= 13 px / 12 px at fit
@@ -91,20 +95,31 @@
 
   // ---------- text for nodes and edges ----------
 
+  function assumedSpec(node) { return node.assumed_spec ? node.assumed_spec : "any version"; }
+
+  // "Assumed 2.32.3 (newest allowed by >=2.0)": an Assumed version never reads as a pin.
+  function assumedText(node) {
+    return "Assumed " + (node.version || "version") + " (newest allowed by " + assumedSpec(node) + ")";
+  }
+
   function statusText(node, vulns) {
     var kind = V.nodeKind(node, vulns);
     var text = kind === "unknown" ? "Unknown: no evidence" : VL.nodes[kind].label;
     var marker = V.nodeMarker(node, vulns);
     if (marker !== null) text += ", " + VL.markers[marker].label.toLowerCase();
     if (kind === "unknown" && node.unknown_reason) text += " (" + node.unknown_reason + ")";
+    if (V.nodeAssumed(node)) text += ". " + assumedText(node);
     return text;
   }
 
+  // Canvas label. An Assumed version is marked on the first line so it never looks pinned.
   function nodeLabel(node, vulns) {
     var kind = V.nodeKind(node, vulns);
     var second = VL.nodes[kind].glyph + " " + VL.nodes[kind].label;
     if (V.nodeMarker(node, vulns) !== null) second += " + findings";
-    return node.id + (node.version ? " " + node.version : "") + "\n" + second;
+    var first = node.id + (node.version ? " " + node.version : "");
+    if (V.nodeAssumed(node)) first += " (assumed)";
+    return first + "\n" + second;
   }
 
   function edgeText(edge, nodesById) {
@@ -112,9 +127,17 @@
     var spec = edge.specifier ? edge.specifier : "(any version)";
     var text = edge.source + " requires " + edge.target + " " + spec;
     if (V.edgeKind(edge, nodesById) === "conflict" && target && target.version) {
-      text += ", but the manifest pins " + target.version;
+      text += V.nodeAssumed(target)
+        ? ", but the assumed version (not pinned) is " + target.version + "; pip may pick another"
+        : ", but the manifest pins " + target.version;
     }
     return text;
+  }
+
+  // Second line of a torn artery's label: "pinned 1.24.1" or "assumed 2.0.7".
+  function tornVersion(target) {
+    if (!target || !target.version) return "";
+    return "\n" + (V.nodeAssumed(target) ? "assumed " : "pinned ") + target.version;
   }
 
   // ---------- elements ----------
@@ -161,7 +184,7 @@
           pulse: kind === "conflict",
           torn: kind === "conflict",
           label: kind === "conflict"
-            ? "torn: needs " + (e.specifier || "?") + (target.version ? "\npinned " + target.version : "")
+            ? "torn: needs " + (e.specifier || "?") + tornVersion(target)
             : "",
           lmx: 0,
           lmy: 0,
@@ -206,6 +229,14 @@
         "border-opacity": 0.6, color: c.boneDim, "font-weight": 400,
         "underlay-opacity": 0, "underlay-padding": 0
       } },
+      // Unpinned-ok (Assumed version, R10.4): between healthy and unknown. A little
+      // lighter fill and a fog outline (dashed via .assumed), a faint thin halo, label
+      // in bone-dim. Calmer than any finding or conflict, never drawn like healthy.
+      { selector: ".node-unpinned-ok", style: {
+        "background-color": "#2a2731", "border-color": c.fog, "border-width": 3,
+        "border-opacity": 0.85, color: c.boneDim, "font-weight": 400,
+        "underlay-color": c.fog, "underlay-opacity": 0.1, "underlay-padding": 8
+      } },
       { selector: ".node-vuln", style: {
         shape: "hexagon", "background-color": "#23361b", "border-color": c.ichor, "border-width": 5,
         "underlay-color": c.ichor, "underlay-opacity": 0.34, "underlay-padding": 20
@@ -226,6 +257,8 @@
         "underlay-color": c.ichor, "underlay-opacity": 0.4, "underlay-padding": 24
       } },
       { selector: ".has-findings.sev-unknown", style: { "underlay-color": c.ash } },
+      // Assumed version (R10.2): dashed border on any kind; the kind keeps its colours.
+      { selector: ".assumed", style: { "border-style": "dashed" } },
       { selector: "node[?urgent]", style: {
         "border-width": 7, "underlay-opacity": 0.5, "underlay-padding": 24, "z-index": 5
       } },
@@ -370,6 +403,7 @@
       button.className = "organ";
       button.setAttribute("data-kind", kind);
       if (marker !== null) button.setAttribute("data-marker", marker);
+      if (V.nodeAssumed(n)) button.setAttribute("data-assumed", "true");
       button.setAttribute("aria-pressed", "false");
       button.dataset.organ = id;
 
@@ -382,7 +416,7 @@
       name.textContent = id;
       var version = document.createElement("span");
       version.className = "organ-version";
-      version.textContent = n.version ? n.version : "unpinned";
+      version.textContent = !n.version ? "unpinned" : V.nodeAssumed(n) ? "assumed " + n.version : n.version;
       var status = document.createElement("span");
       status.className = "organ-status";
       status.textContent = statusText(n, vulns);

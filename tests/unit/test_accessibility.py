@@ -118,6 +118,7 @@ def test_text_colours_reach_4_5_to_1_on_every_background(fg, bg):
     ("#fff4e8", "#962032"),   # blood button, hover
     ("#1a1416", "bone"),      # skip link
     ("bone-dim", "#24202a"),  # healthy legend swatch glyph (dim on dark)
+    ("bone-dim", "#2a2731"),  # unpinned-ok legend swatch glyph and organ fill
 ])
 def test_solid_button_and_badge_text(fg, bg):
     ratio = contrast(hex_rgb(fg), hex_rgb(bg))

@@ -172,6 +172,7 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .chip-vulnerable { border-color: var(--ichor); color: var(--ichor); }
 .chip-conflict { border-color: var(--blood); color: var(--blood); }
 .chip-unknown { border-color: var(--fog); color: var(--fog); border-style: dashed; }
+.chip-unpinned-ok { border-color: var(--fog); color: var(--bone-dim); border-style: dashed; }
 
 /* ---------- the slab ---------- */
 
@@ -372,6 +373,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .organ[data-kind="vulnerable-unknown-severity"] .organ-glyph { color: var(--ash); }
 .organ[data-kind="unknown"] { border-left-style: dashed; border-left-color: var(--fog); }
 .organ[data-kind="unknown"] .organ-glyph { color: var(--fog); }
+/* unpinned-ok sits between healthy and unknown; any Assumed version gets a dashed edge */
+.organ[data-kind="unpinned-ok"] { border-left-color: var(--fog); }
+.organ[data-kind="unpinned-ok"] .organ-name { color: var(--bone-dim); }
+.organ[data-kind="unpinned-ok"] .organ-glyph { color: var(--bone-dim); }
+.organ[data-assumed] { border-left-style: dashed; }
 .organ[data-marker] .organ-name::after { content: " \2623"; color: var(--ichor); font-weight: 400; }
 .organ[data-marker="has-findings-unknown-severity"] .organ-name::after { color: var(--ash); }
 
@@ -420,6 +426,8 @@ a.btn { display: inline-block; text-decoration: none; }
 .swatch.node-conflict { background: #3e1016; border-color: var(--blood); color: var(--blood); box-shadow: 0 0 12px var(--blood-glow); border-radius: 6px; transform: rotate(45deg) scale(0.85); }
 .swatch.node-conflict { font-size: 0; }
 .swatch.node-unknown { background: rgba(163, 172, 182, 0.16); border: 2px dashed var(--fog); color: var(--fog); box-shadow: 0 0 14px rgba(163, 172, 182, 0.35); }
+.swatch.node-unpinned-ok { background: #2a2731; border: 2px dashed var(--fog); color: var(--bone-dim); box-shadow: 0 0 6px rgba(163, 172, 182, 0.2); }
+.swatch.assumed { background: transparent; border: 2px dashed var(--bone); }
 /* markers */
 .swatch.has-findings { background: transparent; border: 2px solid var(--blood); box-shadow: 0 0 0 4px var(--ichor-glow), 0 0 12px var(--ichor-glow); }
 .swatch.has-findings.sev-unknown { box-shadow: 0 0 0 4px var(--ash-glow), 0 0 12px var(--ash-glow); }
@@ -510,6 +518,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .drawer[data-kind="vulnerable"] { border-left-color: var(--ichor); }
 .drawer[data-kind="vulnerable-unknown-severity"] { border-left-color: var(--ash); }
 .drawer[data-kind="unknown"] { border-left-style: dashed; border-left-color: var(--fog); }
+.drawer[data-kind="unpinned-ok"] { border-left-style: dashed; border-left-color: var(--fog); }
 .drawer-head { position: relative; padding-right: 6.5rem; }
 .drawer-kicker { margin: 0; font-size: 0.8rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bone-dim); }
 .drawer-head h2 { font-size: 2rem; margin: 0.1rem 0 0.2rem; overflow-wrap: anywhere; }
@@ -518,6 +527,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .drawer[data-kind="vulnerable"] .drawer-status { color: var(--ichor); }
 .drawer[data-kind="vulnerable-unknown-severity"] .drawer-status { color: var(--ash); }
 .drawer[data-kind="unknown"] .drawer-status { color: var(--fog); }
+.drawer[data-kind="unpinned-ok"] .drawer-status { color: var(--bone-dim); }
 .drawer-close { position: absolute; top: 0; right: 0; }
 .drawer-lede { margin: 0.7rem 0 0; font-style: italic; }
 .drawer-actions { margin: 0.9rem 0 0; padding: 0.75rem; border: 1px solid var(--slab-edge); border-radius: 8px; background: rgba(0, 0, 0, 0.25); }
@@ -535,6 +545,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .ev-strong { font-weight: 600; font-family: var(--font-mono); font-size: 0.92rem; }
 .ev-warn { color: var(--amber); font-weight: 600; }
 .ev-calm { color: var(--bone); }
+.ev-assumed { color: var(--bone); font-weight: 600; border-left: 3px dashed var(--fog); padding-left: 0.5rem; }
 .ev-note { color: var(--bone-dim); font-size: 0.9rem; }
 .ev-edges { margin: 0.2rem 0; padding-left: 1.2rem; font-family: var(--font-mono); font-size: 0.88rem; overflow-wrap: anywhere; }
 .ev-torn { color: var(--blood); }

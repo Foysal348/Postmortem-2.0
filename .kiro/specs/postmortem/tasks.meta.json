@@ -27,6 +27,14 @@
     "10.2 Write property test P3: force remove of P affects only packages with an edge to P": {
       "status": "passed",
       "lastRunTimestamp": 1796022155427
+    },
+    "17.3 Write property test P16: an assumed version satisfies its specifiers and is the newest eligible": {
+      "status": "passed",
+      "lastRunTimestamp": 1796138863489
+    },
+    "17.5 Write property tests P15 (assumed never healthy) and P17 (depth and count caps)": {
+      "status": "passed",
+      "lastRunTimestamp": 1796182059057
     }
   },
   "executionHistory": {
@@ -644,6 +652,121 @@
         "executionId": "00b6561d-7a34-4d37-b582-3a3b7e508cfa",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796126543202
+      }
+    ],
+    "16.1 Replace naive datetime.now() with timezone-aware UTC": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796135744471
+      },
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796136248654
+      }
+    ],
+    "16. UTC timestamps everywhere (R2.12)": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796136249025
+      }
+    ],
+    "17.1 Measure the baseline before any R10 change": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796136249783
+      },
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796136625360
+      }
+    ],
+    "17.2 Implement assumed version selection (pure) and document the Simple API shape": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796136653513
+      },
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796138469243
+      }
+    ],
+    "17.3 Write property test P16: an assumed version satisfies its specifiers and is the newest eligible": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796138472652
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796141330496
+      }
+    ],
+    "17.4 Expand the graph with assumed versions; status, OSV and conflicts": [
+      {
+        "executionId": "37d95e17-d5fa-417e-9fca-dfaf11d4f494",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796138473125
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796141362938
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796148211699
+      }
+    ],
+    "17.5 Write property tests P15 (assumed never healthy) and P17 (depth and count caps)": [
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796148212215
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796150688245
+      }
+    ],
+    "17.6 UI and report for assumed organs": [
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796148212640
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796150691624
+      }
+    ],
+    "17.7 Measure after, tune if needed, and record before/after": [
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796180454235
+      },
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796184253958
+      }
+    ],
+    "17. Assumed-latest versions (R10, fog reduction)": [
+      {
+        "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796184254353
       }
     ]
   }

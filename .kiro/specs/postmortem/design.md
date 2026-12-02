@@ -618,6 +618,50 @@ Both routes run the analysis if needed, then call `export_report(graph_json(pati
 | `POST /api/patients/{id}/operations` | P1 | R7.1–R7.5 |
 | `GET /api/patients/{id}/report.md` / `.json` | P1 | R8.1 |
 
+## Fog reduction: assumed-latest versions (R10) and UTC timestamps (R2.12)
+
+Added 1 Dec 2026. Before R10 only pinned roots had metadata: every transitive dependency and every unpinned line was Unknown, so a real `requirements.txt` was mostly fog.
+
+### Data source
+
+`app/surgery/versions.py` already reads PyPI's Simple API in JSON (PEP 691): `GET https://pypi.org/simple/{name}/` with `Accept: application/vnd.pypi.simple.v1+json`, and folds `files[]` (`filename`, `requires-python`, `yanked`) into one `ReleaseInfo` per version with `target_wheel` (a wheel pip could pick for CPython 3.12 manylinux x86_64). R10 reuses `fetch_versions` and its cache. The Simple API shape is documented in `.kiro/steering/apis.md` from PEP 691 (task 17.2). Metadata for the chosen version comes from the existing versioned JSON endpoint and wheel METADATA fallback (`recover_metadata` called with a synthetic `name==version` requirement).
+
+### Selection rule (pure, `app/assumed.py`)
+
+`choose_assumed_version(index, specifiers) -> AssumedChoice | None`: among releases with `target_wheel` true and not yanked, keep those that every `SpecifierSet` in `specifiers` contains (packaging's default pre-release rule: pre-releases only when a specifier names one), and return the newest. If no release satisfies all specifiers, fall back to the newest release satisfying the first (introducing) specifier, so the disagreement shows up as a conflict instead of fog. None when nothing qualifies (the node stays Unknown: "No release with a CPython 3.12 Linux wheel satisfies <spec>").
+
+### Expansion (`graph.build_declared_graph_async`)
+
+Breadth-first from the roots. Depth 0 = manifest lines. Pinned roots keep their pin. An unpinned root, and every dependency not pinned in the manifest, gets an Assumed version chosen from the specifiers collected from all parents seen so far (plus its own root line, if any). Nodes at depth 1-3 are expanded (metadata fetched, children added). Children discovered below depth 3, and Assumed packages beyond the 60th, are added as Unknown nodes with reasons "Not expanded: beyond 3 levels of assumed-latest" / "Not expanded: assumed-latest limit of 60 packages reached". `MAX_ASSUMED_DEPTH = 3`, `MAX_ASSUMED_PACKAGES = 60`. Each level is fetched concurrently (existing semaphore), so cold time grows with depth, not package count.
+
+### Re-choosing an unpinned root (no false conflicts)
+
+An unpinned manifest line first gets its Assumed version from its own specifier, because the other constraints on it are not known yet. Once the expansion has finished, every Assumed package that was reached by other packages is checked again against all the specifiers declared for it (its own line plus every parent's edge). If `choose_assumed_version` now returns a different version, the node takes it, its metadata is fetched again for the new version, and its children are rebuilt within the same depth and count caps. This is repeated at most twice, so it always ends. If no release satisfies all specifiers, the first choice stays and the disagreement is a real conflict, labelled assumed. Example: a bare `python-dateutil` line first assumes 4.0.0; `celery` asks for `==2.9.0.post0` and `botocore` for `<3.0.0,>=2.1`, so it is re-chosen as 2.9.0.post0 and no torn artery is drawn.
+
+### Status
+
+`NodeStatus` gains `UNPINNED_OK = "unpinned-ok"`. For an Assumed organ: conflict -> CONFLICT; known OSV finding -> VULNERABLE; OSV check failed or metadata missing -> UNKNOWN; otherwise UNPINNED_OK. It is never HEALTHY (P15). OSV for pinned roots still runs alongside metadata. OSV for Assumed versions is started level by level as soon as a level's versions are final, so it overlaps the expansion of the next level instead of running as one batch after the graph is built (R10.6). Each (name, version) is queried at most once. A version that is later re-chosen (below) may already have been queried; that result is not used, and the final version is queried if it has not been yet.
+
+### Payload, UI and report
+
+Nodes carry `version_source` (`"pinned"`, `"assumed-latest"` or null), `assumed_spec` (the specifier string used, `""` = any version) and `version_evidence` (Simple API URL and fetched_at). Conflicts carry `assumed: bool` (the required side's version is Assumed: pip may pick another). The Visual Language gains the node kind `unpinned-ok` (between healthy and unknown) and the marker `assumed` (dashed border on any kind). The heart monitor treats unpinned-ok like Unknown ("weak signal", legend updated). The drawer shows "Assumed: newest version allowed by <specifier>, not pinned". The report adds an "Assumed" column to the organs, conflicts and OSV tables.
+
+### UTC timestamps (R2.12)
+
+Every `datetime.now()` becomes `datetime.now(timezone.utc)`. A cache row whose stored `fetched_at` has no timezone was written in the machine's local time by an older build; it is treated as a cache miss and fetched again, because reading it as UTC could put it in the future (wrong TTL, and `fetched_at` later than the report's `generated_at`).
+
+### Properties
+
+- **P15** An Assumed organ never receives HEALTHY. Generator: random graphs and OSV outcomes with random `version_source`.
+- **P16** `choose_assumed_version` returns a release that every specifier contains, with a target wheel, not yanked, and no newer eligible release exists. Generator: random version indexes and specifier sets.
+- **P17** Expansion never exceeds depth 3 or 60 Assumed packages; nodes beyond are Unknown with the cap reason. Generator: random dependency trees through a fake metadata/versions lookup.
+
+### Known limitations
+
+- An Assumed version is a guess about today's PyPI; pip's real choice depends on the whole set of constraints and may differ, for example when two packages constrain each other through a third. Re-choosing (at most two rounds) removes the simple false conflicts, not every one. Conflicts on Assumed versions are labelled so.
+- Cold time depends on the network: the Simple API has no version filter, so each Assumed package costs one full release-list download (for example boto3's page is several MB).
+- Extras requested by a parent on a transitive dependency are not followed.
+
 ## Data Models
 
 The Pydantic models in `models.py` (above) are the canonical data structures. This section summarizes the field-level requirement traceability and the key relationships.

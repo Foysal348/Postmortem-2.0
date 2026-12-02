@@ -1,5 +1,5 @@
 /*
- * Mirror of the rules in app/visual.py: node_kind, node_marker, node_classes,
+ * Mirror of the rules in app/visual.py: node_kind, node_marker, node_assumed, node_classes,
  * worst_severity, node_breath_ms, node_urgent,
  * edge_kind, edge_classes, ecg_state and the force-remove (surgery) helpers.
  * Rules only. Class names and labels always
@@ -15,7 +15,8 @@
   "use strict";
 
   var SEVERITY_UNKNOWN = "severity unknown";
-  var DIRECT_KINDS = ["healthy", "conflict", "unknown"];
+  var DIRECT_KINDS = ["healthy", "unpinned-ok", "conflict", "unknown"];
+  var ASSUMED_SOURCE = "assumed-latest";
 
   function own(obj, key) {
     if (obj === null || typeof obj !== "object") return undefined;
@@ -54,10 +55,16 @@
     return hasKnownSeverity(node, vulnerabilities) ? "has-findings" : "has-findings-unknown-severity";
   }
 
+  // Assumed version (R10.2): dashed border on any kind, on top of the findings marker.
+  function nodeAssumed(node) {
+    return Boolean(node) && node.version_source === ASSUMED_SOURCE;
+  }
+
   function nodeClasses(table, node, vulnerabilities) {
     var classes = table.nodes[nodeKind(node, vulnerabilities)].classes.slice();
     var marker = nodeMarker(node, vulnerabilities);
     if (marker !== null) classes = classes.concat(table.markers[marker].classes);
+    if (nodeAssumed(node)) classes = classes.concat(table.markers.assumed.classes);
     return classes;
   }
 
@@ -158,6 +165,7 @@
     hasFindings: hasFindings,
     nodeKind: nodeKind,
     nodeMarker: nodeMarker,
+    nodeAssumed: nodeAssumed,
     nodeClasses: nodeClasses,
     worstSeverity: worstSeverity,
     nodeBreathMs: nodeBreathMs,

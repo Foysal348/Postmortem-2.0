@@ -25,6 +25,12 @@ table cells escape `|`; newlines are collapsed outside code blocks; multi-line v
 backtick run inside. Only https URLs become links. The resolver's raw report path is a
 server-side temp file and is left out of the report.
 
+Assumed versions (R10.2): the organs, conflicts and OSV tables have an "Assumed"
+column ("no", or "yes (newest allowed by <spec>)"), the JSON carries the organ's
+`version_source`, `assumed_spec` and `version_evidence`, the conflict's `assumed` and
+the OSV package's `assumed`/`assumed_spec`, and the summary explains Assumed and
+unpinned-ok in one sentence (ASSUMED_DEFINITION).
+
 Wording follows the principles: a resolver success is "Constraints satisfied -
 runtime not tested", Unknown is never called healthy, a known OSV finding is not
 proof of exploitability, and no OSV record does not mean safe.
@@ -66,9 +72,21 @@ OSV_DISCLAIMER = "A known OSV finding is not proof of exploitability; no OSV rec
 NO_SURGERY = "No surgery has been rehearsed for this patient."
 OSV_LINK = "https://osv.dev/vulnerability/{}"
 
-STATUS_ORDER = ("healthy", "conflict", "vulnerable", "unknown")
+ASSUMED_DEFINITION = (
+    "Assumed: a package the manifest does not pin is examined at the newest release its "
+    "declared specifier allows (not yanked, with a CPython 3.12 Linux wheel), which is an "
+    "assumption and not pip's resolution, so such an organ is at best unpinned-ok, never healthy."
+)
+UNPINNED_OK_MEANING = (
+    "Assumed version (not pinned): metadata recovered, no conflict and no known OSV record "
+    "for that version. Never counted as healthy; pip may pick another version."
+)
+ASSUMED_SOURCE = "assumed-latest"
+
+STATUS_ORDER = ("healthy", "unpinned-ok", "conflict", "vulnerable", "unknown")
 STATUS_MEANING = {
     "healthy": HEALTHY_DEFINITION,
+    "unpinned-ok": UNPINNED_OK_MEANING,
     "conflict": "Involved in a declared version conflict.",
     "vulnerable": "At least one known OSV finding.",
     "unknown": UNKNOWN_DEFINITION,
@@ -95,14 +113,17 @@ def _evidence(data: Any) -> Optional[Evidence]:
     return Evidence.model_validate(data) if data else None
 
 
-def _package_osv(package: str, data: dict[str, Any]) -> ReportPackageOSV:
+def _package_osv(package: str, data: dict[str, Any], node: dict[str, Any]) -> ReportPackageOSV:
     findings = [
         ReportFinding.model_validate({**f, "links": [osv_link(i) for i in f.get("ids") or []]})
         for f in data.get("findings") or []
     ]
+    assumed = node.get("version_source") == ASSUMED_SOURCE
     return ReportPackageOSV(
         package=package,
         version=data.get("version"),
+        assumed=assumed,
+        assumed_spec=node.get("assumed_spec") if assumed else None,
         raw_count=data.get("raw_count"),
         dedup_count=data.get("dedup_count"),
         label=data.get("label") or "",
@@ -163,6 +184,7 @@ def build_report(
         graph_label=payload.get("graph_label") or DEFAULT_GRAPH_LABEL,
         healthy_definition=HEALTHY_DEFINITION,
         unknown_definition=UNKNOWN_DEFINITION,
+        assumed_definition=ASSUMED_DEFINITION,
         status_counts={s: int(counts.get(s, 0)) for s in (*STATUS_ORDER, *(k for k in counts if k not in STATUS_ORDER))},
         node_count=int(summary_in.get("node_count", len(nodes))),
         edge_count=int(summary_in.get("edge_count", len(payload.get("edges") or []))),
@@ -190,11 +212,14 @@ def build_report(
                 status=n["status"],
                 unknown_reason=n.get("unknown_reason"),
                 evidence=_evidence(n.get("evidence")),
+                version_source=n.get("version_source"),
+                assumed_spec=n.get("assumed_spec"),
+                version_evidence=_evidence(n.get("version_evidence")),
             )
             for n in nodes.values()
         ],
         conflicts=[Conflict.model_validate(c) for c in payload.get("conflicts") or []],
-        osv=[_package_osv(name, vulns[name]) for name in sorted(vulns)],
+        osv=[_package_osv(name, vulns[name], nodes.get(name) or {}) for name in sorted(vulns)],
         osv_disclaimer=OSV_DISCLAIMER,
         unknowns=unknowns,
         surgery=_surgery(surgery) if surgery is not None else None,
@@ -272,6 +297,25 @@ def _evidence_md(ev: Optional[Evidence]) -> str:
     return f"{code(ev.source.value)} {link(ev.url)} fetched {_iso(ev.fetched_at)}"
 
 
+def _allowed_by(spec: Optional[str]) -> str:
+    """'newest allowed by `>=2.0`', or 'newest allowed by any version' when no specifier."""
+    return f"newest allowed by {code(spec)}" if spec and spec.strip() else "newest allowed by any version"
+
+
+def _assumed_organ_md(o: ReportOrgan) -> str:
+    """The organs table's Assumed cell: 'no', or 'yes (newest allowed by ...)' plus the version evidence."""
+    if not o.assumed:
+        return "no"
+    out = f"yes ({_allowed_by(o.assumed_spec)})"
+    if o.version_evidence is not None:
+        out += f"; versions from {_evidence_md(o.version_evidence)}"
+    return out
+
+
+def _assumed_osv_md(p: ReportPackageOSV) -> str:
+    return f"yes ({_allowed_by(p.assumed_spec)})" if p.assumed else "no"
+
+
 # --- Markdown rendering ---------------------------------------------------------------
 
 
@@ -290,6 +334,8 @@ def _summary_md(s: ReportSummary) -> list[str]:
             ["Status", "Count", "Meaning"],
             [[text(k), str(v), text(STATUS_MEANING.get(k, ""))] for k, v in s.status_counts.items()],
         ),
+        "",
+        text(s.assumed_definition or ASSUMED_DEFINITION),
         "",
         "### Refused lines",
         "",
@@ -315,10 +361,11 @@ def _organs_md(organs: list[ReportOrgan]) -> list[str]:
     if not organs:
         return out + ["No organs."]
     rows = [
-        [code(o.id), code(o.version), "yes" if o.is_root else "no", text(o.status.value), _evidence_md(o.evidence)]
+        [code(o.id), code(o.version), "yes" if o.is_root else "no", _assumed_organ_md(o), text(o.status.value),
+         _evidence_md(o.evidence)]
         for o in organs
     ]
-    return out + _table(["Package", "Version", "In manifest", "Status", "Metadata evidence"], rows)
+    return out + _table(["Package", "Version", "In manifest", "Assumed", "Status", "Metadata evidence"], rows)
 
 
 def _conflicts_md(conflicts: list[Conflict]) -> list[str]:
@@ -331,6 +378,7 @@ def _conflicts_md(conflicts: list[Conflict]) -> list[str]:
             code(c.required),
             code(c.specifier),
             code(str(c.pinned_version)),
+            "yes: on an assumed version, pip may pick another" if c.assumed else "no",
             code(c.evidence.source.value),
             link(c.evidence.url),
             _iso(c.evidence.fetched_at),
@@ -338,7 +386,8 @@ def _conflicts_md(conflicts: list[Conflict]) -> list[str]:
         for c in conflicts
     ]
     return out + _table(
-        ["Requirer", "Required", "Requires", "Pinned version", "Evidence source", "Evidence URL", "Fetched at"],
+        ["Requirer", "Required", "Requires", "Version (pin or assumed)", "Assumed", "Evidence source",
+         "Evidence URL", "Fetched at"],
         rows,
     )
 
@@ -363,10 +412,10 @@ def _osv_md(report: SurgeryReport) -> list[str]:
     unknown = [p for p in report.osv if p.is_unknown]
     if checked:
         out += _table(
-            ["Package", "Version", "Raw records", "After alias dedup", "Status", "Lookup evidence"],
+            ["Package", "Version", "Assumed", "Raw records", "After alias dedup", "Status", "Lookup evidence"],
             [
-                [code(p.package), code(p.version), str(p.raw_count), str(p.dedup_count), text(p.label),
-                 _evidence_md(p.evidence)]
+                [code(p.package), code(p.version), _assumed_osv_md(p), str(p.raw_count), str(p.dedup_count),
+                 text(p.label), _evidence_md(p.evidence)]
                 for p in checked
             ],
         )
@@ -375,14 +424,16 @@ def _osv_md(report: SurgeryReport) -> list[str]:
     for p in checked:
         if not p.findings:
             continue
-        out += ["", f"### {code(p.package)} {code(p.version)}", "",
+        on_assumed = " (assumed version, not pinned)" if p.assumed else ""
+        out += ["", f"### {code(p.package)} {code(p.version)}{on_assumed}", "",
                 f"{p.raw_count} raw OSV records, {p.dedup_count} after alias dedup. "
                 f"Lookup evidence: {_evidence_md(p.evidence)}", ""]
         for n, f in enumerate(p.findings, 1):
             out += _finding_md(n, f)
     out += ["", "### OSV status unknown", ""]
     if unknown:
-        out += [f"- {code(p.package)} {code(p.version)}: {text(p.unknown_reason or p.label)}" for p in unknown]
+        out += [f"- {code(p.package)} {code(p.version)}{' (assumed version)' if p.assumed else ''}: "
+                f"{text(p.unknown_reason or p.label)}" for p in unknown]
     else:
         out.append("None.")
     return out

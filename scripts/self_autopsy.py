@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +68,7 @@ def report(validation, analysis, seconds: float) -> str:
     lines = [
         "# Self-autopsy: PostMortem 2.0 on its own dependencies",
         "",
-        f"Generated {datetime.now().strftime('%Y-%m-%d %H:%M')} by `scripts/self_autopsy.py` (Kiro hook "
+        f"Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')} UTC by `scripts/self_autopsy.py` (Kiro hook "
         "`.kiro/hooks/self-autopsy.json`) in {:.1f} s.".format(seconds),
         "",
         "- **Patient:** `uv export` of `uv.lock`, runtime dependencies only "

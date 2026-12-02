@@ -5,7 +5,10 @@
  * in the organ list). Shows the evidence behind one package straight from the GET
  * /api/patients/{id} payload: version, requested spec, status, Unknown reason,
  * conflicts with their source, OSV findings with severity and osv.dev links, and the
- * metadata evidence (source, url, fetched_at).
+ * metadata evidence (source, url, fetched_at). An organ with an Assumed version
+ * (R10.2) shows "Assumed: newest version allowed by <specifier>, not pinned" with the
+ * PyPI Simple API evidence, and a conflict on an Assumed version says pip may pick
+ * another version.
  *
  * The drawer is a non-modal dialog: focus moves to its title on open; Esc or the
  * close button closes it and returns focus to the button that opened it.
@@ -45,9 +48,15 @@
       "as critical. Read them below before you judge.",
     "unknown": "Fog. The evidence is missing, so this organ cannot be judged healthy or sick. " +
       "The reason is below.",
+    "unpinned-ok": "Dashed and dim: your manifest does not pin it, so the slab examined an assumed " +
+      "version. No conflict and no known OSV record for that version, which is not healthy and not " +
+      "a guarantee: pip may pick another version.",
     "healthy": "Pale and quiet: no conflict and no known OSV record, which is not a guarantee. " +
       "Click \u201c" + FORCE_LABEL + "\u201d to see who leans on it."
   };
+  var ASSUMED_NOTE = "Your manifest does not pin this package, so the slab examined the newest release " +
+    "on PyPI that satisfies the declared specifier, is not yanked and has a CPython 3.12 Linux wheel. " +
+    "An assumption, not pip's resolution: pip may pick another version.";
 
   var openId = null;
   var opener = null;
@@ -135,6 +144,17 @@
 
   function specText(spec) { return spec ? spec : "(any version)"; }
 
+  // R10.2: "Assumed: newest version allowed by <specifier>, not pinned".
+  function assumedLabel(node) {
+    return "Assumed: newest version allowed by " + (node.assumed_spec ? node.assumed_spec : "any version") +
+      ", not pinned";
+  }
+
+  function versionText(node) {
+    if (!node.version) return "unpinned (no exact == pin)";
+    return V.nodeAssumed(node) ? node.version + " (assumed, not pinned)" : node.version;
+  }
+
   // ---------- drawer sections ----------
 
   function requestedText(node, requirements) {
@@ -155,14 +175,24 @@
     var marker = V.nodeMarker(node, vulns);
     var text = VL.nodes[kind].glyph + " " + (kind === "unknown" ? UNKNOWN_NO_EVIDENCE : VL.nodes[kind].label);
     if (marker !== null) text += " \u00b7 " + VL.markers[marker].label;
+    if (V.nodeAssumed(node) && kind !== "unpinned-ok") text += " \u00b7 " + VL.markers.assumed.label;
     return text;
+  }
+
+  function assumedSection(node) {
+    var s = section("Assumed version");
+    s.append(line("ev-assumed", assumedLabel(node) + "."));
+    s.append(line("ev-note", ASSUMED_NOTE));
+    s.append(line("ev-note", "Where the release list came from:"));
+    s.append(evidenceRows(node.version_evidence));
+    return s;
   }
 
   function chartSection(node, vulns, requirements) {
     var s = section("The chart");
     var meta = node.metadata || {};
     s.append(rows([
-      ["Version", node.version ? node.version : "unpinned (no exact == pin)"],
+      ["Version", versionText(node)],
       ["Requested", requestedText(node, requirements)],
       ["Status", statusLine(node, vulns)],
       ["Metadata", meta.status === "recovered" ? "recovered" :
@@ -185,8 +215,15 @@
     conflicts.forEach(function (c) {
       var card = el("div", "ev-card");
       card.append(line("ev-strong", c.requirer + " requires " + c.required + " " + specText(c.specifier)));
-      card.append(line(null, "The manifest pins " + c.required + " " + c.pinned_version +
-        ", which that specifier excludes."));
+      if (c.assumed === true) {
+        card.append(line(null, "The assumed version of " + c.required + " is " + c.pinned_version +
+          " (not pinned), which that specifier excludes."));
+        card.append(line("ev-assumed", "This conflict is on an assumed version: pip may pick another " +
+          "version of " + c.required + "."));
+      } else {
+        card.append(line(null, "The manifest pins " + c.required + " " + c.pinned_version +
+          ", which that specifier excludes."));
+      }
       card.append(evidenceRows(c.evidence));
       s.append(card);
     });
@@ -287,7 +324,8 @@
     });
 
     $("drawer").setAttribute("data-kind", kind);
-    $("drawer-title").textContent = node.id + (node.version ? " " + node.version : "");
+    $("drawer-title").textContent = node.id + (node.version ? " " + node.version : "") +
+      (V.nodeAssumed(node) ? " (assumed)" : "");
     $("drawer-status").textContent = statusLine(node, vulns);
     $("drawer-lede").textContent = LEDE[kind];
 
@@ -297,6 +335,7 @@
     var conflictFirst = section === "conflict" && conflicts.length > 0;
     if (conflictFirst) body.append(conflictSection(conflicts, node.id));
     body.append(chartSection(node, vulns, cur.requirements));
+    if (V.nodeAssumed(node)) body.append(assumedSection(node));
     if (kind === "unknown") body.append(fogSection(node));
     if (conflicts.length && !conflictFirst) body.append(conflictSection(conflicts, node.id));
     body.append(osvSection(node, vulns));

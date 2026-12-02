@@ -441,6 +441,19 @@ class TestSampleLegacyFlask:
         assert urllib3_req.specifier == "==1.24.1"
 
 
+class TestSampleUnpinned30:
+    """samples/unpinned_30.txt, the R10.6 measurement input (scripts/measure_fog.py)."""
+
+    def test_unpinned_30_manifest(self):
+        with open("samples/unpinned_30.txt", "r", encoding="utf-8") as f:
+            result = validate_manifest(f.read())
+
+        assert result.rejected is False
+        assert result.errors == []
+        assert len(result.requirements) == 30
+        assert all(not req.pinned for req in result.requirements)
+
+
 class TestEdgeCases:
     """Test edge cases and corner cases."""
 

@@ -21,7 +21,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -88,7 +88,7 @@ async def recover_metadata(
             evidence=Evidence(
                 source=EvidenceSource.UNKNOWN,
                 url=None,
-                fetched_at=datetime.now(),
+                fetched_at=datetime.now(timezone.utc),
             ),
             error="Unpinned requirement: version not determined",
         )
@@ -126,7 +126,7 @@ async def recover_metadata(
             evidence=Evidence(
                 source=EvidenceSource.UNKNOWN,
                 url=None,
-                fetched_at=datetime.now(),
+                fetched_at=datetime.now(timezone.utc),
             ),
             error="No wheel found on PyPI",
         )
@@ -140,7 +140,7 @@ async def recover_metadata(
             evidence=Evidence(
                 source=EvidenceSource.UNKNOWN,
                 url=None,
-                fetched_at=datetime.now(),
+                fetched_at=datetime.now(timezone.utc),
             ),
             error=f"Metadata recovery failed: {str(e)}",
         )
@@ -199,7 +199,7 @@ async def _stage1_pypi_json(
                     evidence=Evidence(
                         source=EvidenceSource.UNKNOWN,
                         url=url,
-                        fetched_at=fetched_at or datetime.now(),
+                        fetched_at=fetched_at or datetime.now(timezone.utc),
                     ),
                     error="not found on PyPI",
                 )
@@ -222,7 +222,7 @@ async def _stage1_pypi_json(
                     evidence=Evidence(
                         source=EvidenceSource.UNKNOWN,
                         url=url,
-                        fetched_at=fetched_at or datetime.now(),
+                        fetched_at=fetched_at or datetime.now(timezone.utc),
                     ),
                     error="not found on PyPI",
                 )
@@ -253,7 +253,7 @@ async def _stage1_pypi_json(
                 evidence=Evidence(
                     source=EvidenceSource.PYPI_JSON,
                     url=url,
-                    fetched_at=fetched_at or datetime.now(),
+                    fetched_at=fetched_at or datetime.now(timezone.utc),
                 ),
                 error=None,
             )
@@ -287,7 +287,7 @@ def _unknown(
         evidence=Evidence(
             source=EvidenceSource.UNKNOWN,
             url=url,
-            fetched_at=datetime.now(),
+            fetched_at=datetime.now(timezone.utc),
         ),
         error=reason,
     )
@@ -430,7 +430,7 @@ async def _stage2_wheel_metadata(
             evidence=Evidence(
                 source=EvidenceSource.WHEEL_METADATA,
                 url=evidence_url,
-                fetched_at=fetched_at or datetime.now(),
+                fetched_at=fetched_at or datetime.now(timezone.utc),
             ),
             error=None,
         )
@@ -558,7 +558,7 @@ def _parse_requires_dist(
                 evidence=Evidence(
                     source=evidence_source,
                     url=evidence_url,
-                    fetched_at=fetched_at or datetime.now(),
+                    fetched_at=fetched_at or datetime.now(timezone.utc),
                 ),
             )
 

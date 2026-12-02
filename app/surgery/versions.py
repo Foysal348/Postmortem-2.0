@@ -19,8 +19,10 @@ with the real fetch time.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Optional
 
 import httpx
@@ -94,6 +96,13 @@ class VersionIndex:
 def _requires_python_ok(spec: object) -> bool:
     if not isinstance(spec, str) or not spec.strip():
         return True
+    return _requires_python_text_ok(spec)
+
+
+# Pure and called once per wheel file with few distinct strings: parsing a
+# SpecifierSet each time dominated summarize() on large projects (boto3, sqlalchemy).
+@lru_cache(maxsize=1024)
+def _requires_python_text_ok(spec: str) -> bool:
     try:
         return SpecifierSet(spec).contains("3.12", prereleases=True)
     except InvalidSpecifier:
@@ -130,6 +139,17 @@ def summarize(files: list) -> dict[Version, ReleaseInfo]:
     return out
 
 
+def _parse_simple(response: httpx.Response) -> dict[Version, ReleaseInfo]:
+    """Simple API JSON body -> ReleaseInfo per version. Raises VersionsUnavailable."""
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise VersionsUnavailable("invalid response from PyPI") from exc
+    if not isinstance(body, dict) or not isinstance(body.get("files"), list):
+        raise VersionsUnavailable("invalid response from PyPI")
+    return summarize(body["files"])
+
+
 def _from_cache(name: str, data: dict, url: str, fetched_at: datetime) -> VersionIndex:
     releases = {}
     for row in data.get("versions") or []:
@@ -160,13 +180,9 @@ async def fetch_versions(package: str, cache: Cache, client: httpx.AsyncClient) 
         raise VersionsUnavailable("not found on PyPI")
     if response.status_code != 200:
         raise VersionsUnavailable(f"PyPI answered HTTP {response.status_code}")
-    try:
-        body = response.json()
-    except ValueError as exc:
-        raise VersionsUnavailable("invalid response from PyPI") from exc
-    if not isinstance(body, dict) or not isinstance(body.get("files"), list):
-        raise VersionsUnavailable("invalid response from PyPI")
-    releases = summarize(body["files"])
+    # Large projects list thousands of files (several MB of JSON): parse and fold them
+    # in a worker thread so the event loop keeps reading the other responses.
+    releases = await asyncio.to_thread(_parse_simple, response)
     compact = {"versions": [{"version": str(r.version), "target_wheel": r.target_wheel, "has_wheel": r.has_wheel,
                              "has_sdist": r.has_sdist, "yanked": r.yanked} for r in releases.values()]}
     fetched_at = cache.set_pypi_json(key, compact, ttl_seconds=CACHE_TTL_SECONDS)

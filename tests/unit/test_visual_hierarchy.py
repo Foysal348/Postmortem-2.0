@@ -104,6 +104,39 @@ def test_healthy_organs_are_drawn_dimmest():
         assert width > 2, loud
 
 
+def _num(style, prop):
+    return float(re.search(r'"' + re.escape(prop) + r'": ([0-9.]+)', style).group(1))
+
+
+def test_unpinned_ok_is_drawn_between_healthy_and_unknown():
+    """R10.4: louder than healthy, calmer than fog, findings and conflicts; never healthy's style."""
+    healthy, assumed, unknown = _style(".node-healthy"), _style(".node-unpinned-ok"), _style(".node-unknown")
+    assert _num(healthy, "border-width") < _num(assumed, "border-width") < _num(_style(".node-vuln"), "border-width")
+    assert _num(healthy, "underlay-opacity") < _num(assumed, "underlay-opacity") < _num(unknown, "underlay-opacity")
+    assert _num(assumed, "underlay-padding") < _num(unknown, "underlay-padding")
+    assert "color: c.boneDim" in assumed and "c.fog" in assumed
+    assert '"background-color": "#24202a"' not in assumed
+
+
+def test_assumed_marker_is_a_dashed_border_on_any_kind():
+    assert _style(".assumed").strip() == '"border-style": "dashed"'
+    order = GRAPH_JS.index('selector: ".assumed"')
+    for kind in (".node-healthy", ".node-unpinned-ok", ".node-vuln", ".node-conflict", ".node-unknown"):
+        assert GRAPH_JS.index(f'selector: "{kind}"') < order, kind
+
+
+def test_organ_list_sorts_unpinned_ok_between_unknown_and_healthy():
+    order = re.search(r"var KIND_ORDER = (\[.*?\]);", GRAPH_JS).group(1)
+    assert order == '["conflict", "vulnerable", "vulnerable-unknown-severity", "unknown", "unpinned-ok", "healthy"]'
+    assert '.organ[data-assumed] { border-left-style: dashed; }' in CSS
+    assert '.organ[data-kind="unpinned-ok"]' in CSS and ".chip-unpinned-ok" in CSS
+
+
+def test_legend_intro_mentions_assumed_versions():
+    assert "the version is assumed, not pinned" in HTML
+    assert "never healthy" in HTML
+
+
 def test_urgent_organs_are_drawn_loudest():
     urgent = _style("node[?urgent]")
     widths = [int(w) for w in re.findall(r'"border-width": (\d+)', GRAPH_JS[:GRAPH_JS.index("force remove (what-if)")])]

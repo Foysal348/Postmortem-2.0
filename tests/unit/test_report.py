@@ -196,7 +196,10 @@ def test_json_parses_and_matches_the_model():
     js = render_json(report)
     assert SurgeryReport.model_validate_json(js) == report
     data = json.loads(js)
-    assert data["summary"]["status_counts"] == {"healthy": 0, "conflict": 1, "vulnerable": 1, "unknown": 2}
+    # unpinned-ok is always listed (0 here), so the reader sees the Assumed status exists.
+    assert data["summary"]["status_counts"] == {
+        "healthy": 0, "unpinned-ok": 0, "conflict": 1, "vulnerable": 1, "unknown": 2,
+    }
     assert data["summary"]["requirement_count"] == 4  # 3 root nodes + 1 line not installed on the target
     assert data["summary"]["refused_lines"][0]["line_number"] == 3
     assert data["osv_disclaimer"] == OSV_DISCLAIMER
@@ -251,7 +254,7 @@ def test_markdown_escapes_pipes_backticks_html_and_non_https_links():
 
     row = next(line for line in md.splitlines() if line.startswith("| `requests` | `urllib3`"))
     assert "``<1.24\\|>=1`x``" in row
-    assert row.replace("\\|", "").count("|") == 8  # 7 cells, no extra column
+    assert row.replace("\\|", "").count("|") == 9  # 8 cells (with Assumed), no extra column
     assert "<http://insecure.example/x>" not in md and "`http://insecure.example/x`" in md
     assert "bad \\`code\\` \\[link\\](javascript:x) &lt;script> next line" in md
     assert "<script>" not in md
@@ -260,6 +263,83 @@ def test_markdown_escapes_pipes_backticks_html_and_non_https_links():
     data = json.loads(js)
     assert data["conflicts"][0]["specifier"] == "<1.24|>=1`x"
     assert data["unknowns"][0]["reason"].endswith("<script>\nnext line")
+
+
+SIMPLE_EV = ev("pypi-json", "https://pypi.org/simple/six/")
+
+
+def make_assumed_payload():
+    """make_payload plus an unpinned-ok organ (six), and urllib3 on an Assumed version."""
+    payload = make_payload()
+    payload["nodes"].append({
+        **node("six", "unpinned-ok", root=False, version="1.17.0",
+               evidence=ev("pypi-json", "https://pypi.org/pypi/six/1.17.0/json")),
+        "pinned": False, "version_source": "assumed-latest", "assumed_spec": ">=1.10|x",
+        "version_evidence": SIMPLE_EV,
+    })
+    urllib3 = next(n for n in payload["nodes"] if n["id"] == "urllib3")
+    urllib3.update(version_source="assumed-latest", assumed_spec="", version_evidence=SIMPLE_EV)
+    payload["conflicts"][0]["assumed"] = True
+    payload["vulnerabilities"]["six"] = {
+        "version": "1.17.0", "raw_count": 0, "dedup_count": 0, "is_unknown": False, "unknown_reason": None,
+        "label": "No known OSV records found - no OSV record does not mean safe",
+        "evidence": ev("osv", "https://api.osv.dev/v1/querybatch"), "findings": [],
+    }
+    payload["summary"]["status_counts"]["unpinned-ok"] = 1
+    return payload
+
+
+def _row_of(section, first_cell):
+    return next(line for line in section.splitlines() if line.startswith(f"| {first_cell} |"))
+
+
+def test_assumed_column_in_organs_conflicts_and_osv_tables():
+    """R10.2: every table that names a version says whether it is Assumed."""
+    md, js = export_report(make_assumed_payload(), None, NOW)
+    organs = md[md.index("## Organs"):md.index("## Conflicts")]
+    assert "| Package | Version | In manifest | Assumed | Status | Metadata evidence |" in organs
+    six = _row_of(organs, "`six`")
+    # The specifier is untrusted: a code span, with the table pipe escaped.
+    assert "| yes (newest allowed by `>=1.10\\|x`); versions from `pypi-json` <https://pypi.org/simple/six/>" in six
+    assert "| unpinned-ok |" in six
+    assert "yes (newest allowed by any version)" in _row_of(organs, "`urllib3`")
+    assert "| yes | no | conflict |" in _row_of(organs, "`requests`")
+
+    conflicts = md[md.index("## Conflicts"):md.index("## Known OSV findings")]
+    assert "| Version (pin or assumed) | Assumed |" in conflicts
+    assert "| yes: on an assumed version, pip may pick another |" in conflicts
+
+    osv = md[md.index("## Known OSV findings"):md.index("## Unknowns")]
+    assert "| Package | Version | Assumed | Raw records |" in osv
+    assert "| `six` | `1.17.0` | yes (newest allowed by `>=1.10\\|x`) |" in osv
+    assert "| `requests` | `2.19.0` | no |" in osv
+    assert "### `urllib3` `1.24.1` (assumed version, not pinned)" in osv
+
+    data = json.loads(js)
+    organ = next(o for o in data["organs"] if o["id"] == "six")
+    assert organ["version_source"] == "assumed-latest" and organ["assumed_spec"] == ">=1.10|x"
+    assert organ["version_evidence"]["url"] == "https://pypi.org/simple/six/"
+    assert next(o for o in data["organs"] if o["id"] == "requests")["version_source"] is None
+    assert data["conflicts"][0]["assumed"] is True
+    assert {p["package"]: p["assumed"] for p in data["osv"]} == {
+        "chardet": False, "markupsafe": False, "requests": False, "six": True, "urllib3": True,
+    }
+    assert data["summary"]["status_counts"]["unpinned-ok"] == 1
+
+
+def test_summary_explains_assumed_and_unpinned_ok():
+    md, js = export_report(make_assumed_payload(), None, NOW)
+    summary = md[md.index("## Patient summary"):md.index("### Refused lines")]
+    assert "| unpinned-ok | 1 | Assumed version (not pinned)" in summary
+    assert "never healthy" in summary and "not pip's resolution" in summary
+    assert "never healthy" in json.loads(js)["summary"]["assumed_definition"]
+
+
+def test_pinned_rows_say_not_assumed():
+    md, _ = export_report(make_payload(), None, NOW)
+    conflicts = md[md.index("## Conflicts"):md.index("## Known OSV findings")]
+    assert "| `1.24.1` | no |" in conflicts
+    assert "yes (newest allowed" not in md
 
 
 def test_code_span_handles_backtick_edges():

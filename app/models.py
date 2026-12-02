@@ -13,7 +13,16 @@ from enum import Enum
 from typing import Any, Annotated, Literal, Optional, Union
 
 from packaging.version import Version
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, BeforeValidator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 
 def parse_version(v: Any) -> Version:
@@ -61,6 +70,8 @@ class NodeStatus(str, Enum):
 
     - UNKNOWN: metadata not recovered (unpinned, not found, unreachable, no wheel, etc.)
     - HEALTHY: pinned, metadata recovered, no conflicts, no known vulnerabilities
+    - UNPINNED_OK: Assumed version (R10), metadata recovered, no conflict, no known
+      OSV record. The best status an Assumed organ can reach; never HEALTHY (R10.4).
     - CONFLICT: involved in a version conflict
     - VULNERABLE: has known OSV findings
     """
@@ -73,6 +84,12 @@ class NodeStatus(str, Enum):
 
     HEALTHY = "healthy"
     """Pinned, metadata recovered, no conflicts, no OSV findings."""
+
+    UNPINNED_OK = "unpinned-ok"
+    """
+    Assumed-latest version (R10): metadata recovered, no conflict, no known OSV record
+    for the assumed version. Not pinned, so never HEALTHY (R10.4, P15).
+    """
 
     CONFLICT = "conflict"
     """Involved in a detected version conflict (R4.1)."""
@@ -102,6 +119,9 @@ class Evidence(BaseModel):
     )
 
 
+_ASSUMED_HEALTHY_ERROR = "a node with an assumed-latest version can never be healthy (R10.4)"
+
+
 class PackageNode(BaseModel):
     """
     A node in the declared dependency graph (a package).
@@ -114,7 +134,9 @@ class PackageNode(BaseModel):
     and R3.3 (status assignment).
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # validate_assignment: the "Assumed is never healthy" check below also runs when a
+    # later stage assigns `node.status`, not only at construction.
+    model_config = ConfigDict(arbitrary_types_allowed=True, validate_assignment=True)
 
     id: str = Field(
         ...,
@@ -150,8 +172,64 @@ class PackageNode(BaseModel):
         default=None,
         description="Evidence for this node's metadata (source, URL, fetch time). None if synthetic or never fetched.",
     )
+    version_source: Optional[Literal["pinned", "assumed-latest"]] = Field(
+        default=None,
+        description=(
+            "Where the node's version comes from: 'pinned' (exact pin in the manifest), "
+            "'assumed-latest' (chosen by R10.1, not pinned), or None (no version)"
+        ),
+    )
+    assumed_version: Optional[VersionField] = Field(
+        default=None,
+        description="The Assumed version when version_source == 'assumed-latest' (R10.1), else None",
+    )
+    assumed_spec: Optional[str] = Field(
+        default=None,
+        description="Specifiers the Assumed version was chosen for, joined with ', '; '' means any version",
+    )
+    version_evidence: Optional[Evidence] = Field(
+        default=None,
+        description=(
+            "Evidence for the Assumed version: the PyPI Simple API URL (https://pypi.org/simple/<name>/) "
+            "and its fetch time. The source is 'pypi-json' (PyPI's JSON API, PEP 691 form); the URL "
+            "shows it is the Simple API, not the release JSON."
+        ),
+    )
 
-    @field_serializer("pinned_version", when_used="json")
+    @property
+    def version(self) -> Optional[Version]:
+        """The version this node is judged at: the pin, else the Assumed version, else None."""
+        return self.pinned_version if self.pinned_version is not None else self.assumed_version
+
+    @property
+    def is_assumed(self) -> bool:
+        return self.version_source == "assumed-latest"
+
+    # R10.4 / P15: an Assumed version is a guess, so the organ is never healthy.
+    # The field validators reject a bad assignment before it is applied (an "after"
+    # model validator alone would raise but leave the assigned value in place); the
+    # model validator covers construction, where `status` is validated first.
+    @field_validator("status")
+    @classmethod
+    def _status_not_healthy_if_assumed(cls, value: NodeStatus, info: ValidationInfo) -> NodeStatus:
+        if value == NodeStatus.HEALTHY and info.data.get("version_source") == "assumed-latest":
+            raise ValueError(_ASSUMED_HEALTHY_ERROR)
+        return value
+
+    @field_validator("version_source")
+    @classmethod
+    def _source_not_assumed_if_healthy(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
+        if value == "assumed-latest" and info.data.get("status") == NodeStatus.HEALTHY:
+            raise ValueError(_ASSUMED_HEALTHY_ERROR)
+        return value
+
+    @model_validator(mode="after")
+    def _assumed_never_healthy(self) -> "PackageNode":
+        if self.version_source == "assumed-latest" and self.status == NodeStatus.HEALTHY:
+            raise ValueError(_ASSUMED_HEALTHY_ERROR)
+        return self
+
+    @field_serializer("pinned_version", "assumed_version", when_used="json")
     def serialize_version(self, value: Optional[Version]) -> Optional[str]:
         """Serialize Version to string for JSON output."""
         return str(value) if value else None
@@ -265,11 +343,21 @@ class Conflict(BaseModel):
     )
     pinned_version: VersionField = Field(
         ...,
-        description="The pinned version of required that violates the specifier",
+        description=(
+            "The version of required that violates the specifier: the manifest pin, or the "
+            "Assumed version when `assumed` is True"
+        ),
     )
     evidence: Evidence = Field(
         ...,
         description="Evidence for this conflict (source of the edge's requirement)",
+    )
+    assumed: bool = Field(
+        default=False,
+        description=(
+            "True when the required side's version is Assumed (R10.3), not pinned: pip may "
+            "pick another version"
+        ),
     )
 
     @field_serializer("pinned_version", when_used="json")
@@ -658,6 +746,9 @@ class ReportSummary(BaseModel):
     graph_label: str = Field(..., description="Honest label: not a resolver result, not proof the app runs")
     healthy_definition: str = Field(..., description="What 'healthy' means here (not a guarantee)")
     unknown_definition: str = Field(..., description="What 'unknown' means here (never healthy)")
+    assumed_definition: str = Field(
+        default="", description="What 'Assumed' and 'unpinned-ok' mean here (R10.2, R10.4)"
+    )
     status_counts: dict[str, int] = Field(default_factory=dict, description="Node count per status")
     node_count: int = Field(default=0, description="Nodes in the declared graph")
     edge_count: int = Field(default=0, description="Edges in the declared graph")
@@ -694,7 +785,13 @@ class ReportPackageOSV(BaseModel):
     """OSV outcome for one organ: counts and findings, or an Unknown status with its reason."""
 
     package: str = Field(..., description="Canonical package name (node id)")
-    version: Optional[str] = Field(default=None, description="Version queried (None if not pinned)")
+    version: Optional[str] = Field(default=None, description="Version queried: the pin or the Assumed version")
+    assumed: bool = Field(
+        default=False, description="True when the version queried is Assumed (R10.3), not pinned"
+    )
+    assumed_spec: Optional[str] = Field(
+        default=None, description="Specifier the Assumed version was chosen for; '' = any version"
+    )
     raw_count: Optional[int] = Field(default=None, description="OSV records returned; None if Unknown")
     dedup_count: Optional[int] = Field(default=None, description="Findings after alias dedup; None if Unknown")
     label: str = Field(default="", description="Status label as shown in the UI")
@@ -708,11 +805,26 @@ class ReportOrgan(BaseModel):
     """One node of the declared graph with its status and metadata evidence."""
 
     id: str = Field(..., description="Canonical package name (node id)")
-    version: Optional[str] = Field(default=None, description="Pinned version, if any")
+    version: Optional[str] = Field(
+        default=None, description="Pinned version, or the Assumed version when version_source is 'assumed-latest'"
+    )
     is_root: bool = Field(default=False, description="Listed in the manifest")
-    status: NodeStatus = Field(..., description="healthy, conflict, vulnerable or unknown")
+    status: NodeStatus = Field(..., description="healthy, unpinned-ok, conflict, vulnerable or unknown")
     unknown_reason: Optional[str] = Field(default=None, description="Why the node is Unknown")
     evidence: Optional[Evidence] = Field(default=None, description="Metadata evidence of the node")
+    version_source: Optional[Literal["pinned", "assumed-latest"]] = Field(
+        default=None, description="'pinned', 'assumed-latest' (R10.2) or None (no version)"
+    )
+    assumed_spec: Optional[str] = Field(
+        default=None, description="Specifier the Assumed version was chosen for; '' = any version"
+    )
+    version_evidence: Optional[Evidence] = Field(
+        default=None, description="Where the Assumed version's release list came from (PyPI Simple API)"
+    )
+
+    @property
+    def assumed(self) -> bool:
+        return self.version_source == "assumed-latest"
 
 
 class ReportUnknown(BaseModel):

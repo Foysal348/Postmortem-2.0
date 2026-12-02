@@ -247,9 +247,53 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - R8.1: report contains every finding with its evidence and all unknowns; Markdown and JSON produced from the same `SurgeryReport` model so they cannot diverge
     - _Requirements: R8.1_
 
-  - [ ] 15.2 Implement P1 API endpoints: GET /api/patients/{id}/report.md and /report.json
+  - [x] 15.2 Implement P1 API endpoints: GET /api/patients/{id}/report.md and /report.json
     - Return Markdown and JSON report respectively, per the API design
     - _Requirements: R8.1_
+
+- [x] 16. UTC timestamps everywhere (R2.12)
+  - [x] 16.1 Replace naive datetime.now() with timezone-aware UTC
+    - In app/cache.py, app/metadata.py, app/osv.py, app/graph.py and any other app module: use `datetime.now(timezone.utc)`; grep for `datetime.now(`, `utcnow`, `fromtimestamp`
+    - Cache read: a stored `fetched_at` without a timezone is a cache miss (re-fetch), never reinterpreted
+    - Tests: new cache rows are aware UTC; a naive legacy row is a miss; every `fetched_at` in a report (Markdown and JSON) is timezone-aware UTC and not later than `generated_at`
+    - _Requirements: R2.12, R8.1_
+
+- [x] 17. Assumed-latest versions (R10, fog reduction)
+  - [x] 17.1 Measure the baseline before any R10 change
+    - Add `scripts/measure_fog.py`: analyse a manifest in-process with a fresh temp cache (cold) and again (warm), print seconds and status counts (unknown count) as JSON
+    - Add `samples/unpinned_30.txt` (30 unpinned or ranged popular packages)
+    - Record the cold and warm times and unknown counts for the demo sample and unpinned_30.txt in `docs/fog-baseline.md`
+    - _Requirements: R10.6_
+
+  - [x] 17.2 Implement assumed version selection (pure) and document the Simple API shape
+    - Add the PyPI Simple API JSON (PEP 691) shape to `.kiro/steering/apis.md`, verified against PEP 691 and the response `fetch_versions` already reads
+    - Implement `app/assumed.py`: `choose_assumed_version(index, specifiers)` and the caps `MAX_ASSUMED_DEPTH = 3`, `MAX_ASSUMED_PACKAGES = 60`
+    - _Requirements: R10.1_
+
+  - [x]* 17.3 Write property test P16: an assumed version satisfies its specifiers and is the newest eligible
+    - **Property 16** - **Validates: Requirements 10.1**
+    - Generator: random version indexes (target_wheel, yanked, pre-releases) and specifier sets
+
+  - [x] 17.4 Expand the graph with assumed versions; status, OSV and conflicts
+    - `NodeStatus.UNPINNED_OK`; node fields `version_source`, `assumed_spec`, `version_evidence`; conflict field `assumed`
+    - Breadth-first expansion with the depth and count caps in `build_declared_graph_async`; Unknown with a reason beyond the caps
+    - Second OSV batch for assumed versions in `app.main.analyse`; status rules from design.md (never HEALTHY); payload fields in `graph_json`
+    - _Requirements: R1.6, R2.6, R10.1, R10.3, R10.4, R10.5_
+
+  - [x]* 17.5 Write property tests P15 (assumed never healthy) and P17 (depth and count caps)
+    - **Property 15** - **Validates: Requirements 10.4**; **Property 17** - **Validates: Requirements 10.5**
+    - Generator: random graphs / dependency trees through fake metadata and versions lookups
+
+  - [x] 17.6 UI and report for assumed organs
+    - Visual Language: node kind `unpinned-ok` (between healthy and unknown), marker `assumed` (dashed border); JS mirror parity; heart monitor treats unpinned-ok like Unknown
+    - Drawer label "Assumed: newest version allowed by <specifier>, not pinned"; organ list status text; legend entries; contrast >= 4.5:1 and reduced motion kept
+    - Report: "Assumed" column in organs, conflicts and OSV tables
+    - _Requirements: R9.1, R9.2, R10.2, R10.4, R8.1_
+
+  - [x] 17.7 Measure after, tune if needed, and record before/after
+    - Run `scripts/measure_fog.py` on both inputs; if a cold run exceeds 10 s, tune concurrency or caps and re-measure
+    - Add the after numbers next to the baseline in `docs/fog-baseline.md`
+    - _Requirements: R10.6_
 
 ## Notes
 
@@ -296,7 +340,13 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     { "id": 26, "tasks": ["14.1"] },
     { "id": 27, "tasks": ["14.2", "14.3"] },
     { "id": 28, "tasks": ["14.4", "15.1"] },
-    { "id": 29, "tasks": ["15.2"] }
+    { "id": 29, "tasks": ["15.2"] },
+    { "id": 30, "tasks": ["16.1"] },
+    { "id": 31, "tasks": ["17.1"] },
+    { "id": 32, "tasks": ["17.2"] },
+    { "id": 33, "tasks": ["17.3", "17.4"] },
+    { "id": 34, "tasks": ["17.5", "17.6"] },
+    { "id": 35, "tasks": ["17.7"] }
   ]
 }
 ```

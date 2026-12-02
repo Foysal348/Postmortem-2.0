@@ -293,6 +293,7 @@ async def test_sample_graph_shape(api):
             "specifier": "<1.24,>=1.21.1",
             "pinned_version": "1.24.1",
             "evidence": graph["conflicts"][0]["evidence"],
+            "assumed": False,  # R10.3: urllib3 is pinned in the manifest, not Assumed
         }
     ]
     assert graph["conflicts"][0]["evidence"]["source"] == "pypi-json"

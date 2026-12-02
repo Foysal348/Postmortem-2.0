@@ -10,10 +10,14 @@ mapping (app/static/js/app.js: nodeKind, ecgStateFor).
 Sections:
 - nodes:   one entry per node kind, from the node's `status` in GET /api/patients/{id}.
            A vulnerable node with no known severity is "vulnerable-unknown-severity"
-           (grey glow), never treated as critical (R5.5). Any status this table does
-           not know renders as "unknown" fog, never as healthy (Unknown is never green).
+           (grey glow), never treated as critical (R5.5). "unpinned-ok" is the best
+           an organ with an Assumed version can reach (R10.4): styled between healthy
+           and unknown, never healthy. Any status this table does not know renders as
+           "unknown" fog, never as healthy (Unknown is never green).
 - markers: extra classes. A conflict or unknown node that also has OSV findings gets
-           the "has-findings" infection ring, so neither fact is lost.
+           the "has-findings" infection ring, so neither fact is lost. Any node whose
+           version_source is "assumed-latest" also gets "assumed" (dashed border,
+           R10.2), whatever its kind; see node_assumed().
 - edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
            Unknown), else "normal".
 - ecg:     heart monitor states for the whole patient, see ecg_state(). "survives" is
@@ -28,7 +32,8 @@ means a more urgent status. 0 means no breath: Unknown organs drift in fog inste
 A vulnerable organ breathes by its worst known severity
 (nodes["vulnerable"]["breath_by_severity"], see node_breath_ms): critical and high
 fastest, moderate and low slower. Unknown severity breathes slower than any known
-severity, never like an emergency. Healthy organs are the calmest: the slowest
+severity, never like an emergency. Unpinned-ok organs breathe slowly, a little
+faster than healthy ones. Healthy organs are the calmest: the slowest
 period, a shallower breath on the graph and the dimmest styling, so the eye goes to
 conflicts and critical or high findings first (node_urgent marks those).
 """
@@ -49,6 +54,19 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "legend": (
                 "Dim and almost still: pinned, metadata recovered, no conflict and no "
                 "known OSV record. Not a guarantee: no OSV record does not mean safe."
+            ),
+        },
+        "unpinned-ok": {
+            "classes": ["node-unpinned-ok"],
+            "label": "Unpinned, assumed OK",
+            "breath_ms": 9000,
+            "glyph": "\u25cc",
+            "legend": (
+                "Dashed, dim, slow breath: not healthy. The manifest does not pin it, so "
+                "the slab examined an assumed version (the newest release the declared "
+                "specifier allows). Metadata recovered, no conflict and no known OSV "
+                "record for that assumed version. pip may pick another version; not a "
+                "guarantee."
             ),
         },
         "vulnerable": {
@@ -112,6 +130,15 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "legend": (
                 "Grey ring: a conflict or unknown organ whose known OSV findings give "
                 "no severity. Never treated as critical."
+            ),
+        },
+        "assumed": {
+            "classes": ["assumed"],
+            "label": "Assumed version",
+            "legend": (
+                "Dashed border: version not pinned in the manifest; the newest release "
+                "allowed by the declared specifier, with a CPython 3.12 Linux wheel. An "
+                "assumption, not pip's resolution."
             ),
         },
     },
@@ -206,7 +233,10 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
         "weak": {
             "classes": ["ecg-weak"],
             "label": "Weak signal",
-            "legend": "Faint, shallow beats: at least one organ is Unknown: no evidence.",
+            "legend": (
+                "Faint, shallow beats: at least one organ is Unknown: no evidence, or "
+                "only examined at an assumed version (unpinned-ok, not pinned)."
+            ),
         },
         "infected": {
             "classes": ["ecg-infected"],
@@ -227,7 +257,8 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
-_DIRECT_NODE_KINDS = {"healthy", "conflict", "unknown"}
+_DIRECT_NODE_KINDS = {"healthy", "unpinned-ok", "conflict", "unknown"}
+ASSUMED_SOURCE = "assumed-latest"
 
 
 def _severity_labels(
@@ -285,14 +316,28 @@ def node_marker(
     return "has-findings-unknown-severity"
 
 
+def node_assumed(node: Mapping[str, Any]) -> bool:
+    """
+    True when the node's version is Assumed (version_source "assumed-latest", R10.2),
+    whatever its kind. It then also gets the "assumed" marker (dashed border).
+    """
+    return node.get("version_source") == ASSUMED_SOURCE
+
+
 def node_classes(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> list[str]:
-    """CSS classes for one node of GET /api/patients/{id}."""
+    """
+    CSS classes for one node of GET /api/patients/{id}: the kind's classes, then the
+    findings marker (node_marker), then the "assumed" marker (node_assumed).
+    """
+    markers = VISUAL_LANGUAGE["markers"]
     classes = list(VISUAL_LANGUAGE["nodes"][node_kind(node, vulnerabilities)]["classes"])
     marker = node_marker(node, vulnerabilities)
     if marker is not None:
-        classes += VISUAL_LANGUAGE["markers"][marker]["classes"]
+        classes += markers[marker]["classes"]
+    if node_assumed(node):
+        classes += markers["assumed"]["classes"]
     return classes
 
 
@@ -368,7 +413,8 @@ def ecg_state(payload: Optional[Mapping[str, Any]]) -> str:
     """
     Heart monitor state (VISUAL_LANGUAGE["ecg"]) for a whole GET /api/patients/{id}
     payload. Precedence: conflicts > known OSV findings > anything not healthy.
-    "steady" only when every node is healthy.
+    "steady" only when every node is healthy; an unpinned-ok (Assumed) organ counts
+    like Unknown, so it gives "weak", never "steady".
     """
     if not payload:
         return "idle"

@@ -26,7 +26,9 @@ The glossary includes the strict definitions from the product brief, because the
 - **Force Remove**: A hypothetical removal of a package from a graph; shows which packages declare it as a requirement.
 - **Constraint pass**: A resolver success only.
 - **Unknown**: No reliable metadata or evidence available for a node or edge.
-- **Unpinned**: A requirement line whose specifier is not an exact pin (`==`), for example `>=1.0`, `~=2.0`, `<3`, or a bare package name. In P0 its version is not determined and the node is treated as Unknown.
+- **Unpinned**: A requirement line whose specifier is not an exact pin (`==`), for example `>=1.0`, `~=2.0`, `<3`, or a bare package name. Its version is not determined by the manifest. Since R10 the system may choose an Assumed version for it; otherwise the node is treated as Unknown.
+- **Assumed version** (`version_source = "assumed-latest"`): for an unpinned root or a transitive dependency, the newest release on PyPI that satisfies the declared specifiers, is not yanked, and has a wheel for the target environment (R10). It is the system's choice, not the user's pin and not pip's resolution.
+- **Unpinned-ok**: the best status an organ with an Assumed version can reach: metadata recovered, no conflict, no known OSV record for the assumed version. Never "healthy" (R10.4).
 - **Known OSV finding**: An OSV record that matches a specific package and version. Not proof of exploitability.
 - **Time since last release**: A date interval since the package's last release. Not proof of abandonment.
 - **Manifest**: The uploaded requirements file, restricted to a narrow PEP 508 subset.
@@ -42,6 +44,7 @@ The glossary includes the strict definitions from the product brief, because the
 - **Operation**: A dependency change the user simulates: `remove_pin`, `force_remove`, or `set_pin`.
 - **Conflict**: A situation where a pinned version violates another package's specifier.
 - **Root**: A package named directly in the manifest (as opposed to a transitive dependency).
+- **UTC timestamps**: every time the system records or shows (`fetched_at`, report `generated_at`) is timezone-aware UTC.
 
 ## Visual Language
 
@@ -55,6 +58,7 @@ R9.1 depends on this table; every visual effect encodes a data value.
 | Known OSV finding | green infection glow; pulse speed by severity; unknown severity = grey glow, never "critical" |
 | Version conflict | torn red artery between two organs |
 | Unknown metadata | fog / mist over the organ, label "Unknown: no evidence" |
+| Assumed version (not pinned) | dashed border; "unpinned-ok" styled between healthy and unknown; label "Assumed: newest version allowed by <specifier>, not pinned" |
 | Overall state | heartbeat monitor at the top |
 | Successful simulation | "The patient survives" + calm heartbeat (only when the resolver actually succeeded) |
 
@@ -77,7 +81,7 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R1.3** IF the file exceeds 64 KB or 200 requirement lines, THEN THE PostMortem System SHALL reject the file.
 - **R1.4** THE PostMortem System SHALL normalize distribution names per PEP 503, so that `Flask`, `flask` and `FLASK` refer to one package.
 - **R1.5** IF the same package appears more than once in the file, THEN THE PostMortem System SHALL report a duplicate error.
-- **R1.6** IF a requirement is not an exact pin (`==`), THEN THE PostMortem System SHALL mark the node as "Unpinned: version not determined" with an Unknown status.
+- **R1.6** IF a requirement is not an exact pin (`==`), THEN THE PostMortem System SHALL NOT treat it as pinned: it SHALL either receive an Assumed version (R10) or be marked "Unpinned: version not determined" with an Unknown status.
 
 ### Requirement 2: Metadata Recovery (R2)
 
@@ -92,7 +96,8 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R2.3** IF no wheel exists, THEN THE PostMortem System SHALL mark the package's dependencies as Unknown.
 - **R2.4** THE PostMortem System SHALL record the evidence source of every dependency edge as one of `pypi-json`, `wheel-metadata`, or `unknown`.
 - **R2.5** THE PostMortem System SHALL cache metadata and OSV responses.
-- **R2.6** WHERE a node is Unpinned, THE PostMortem System SHALL skip metadata and OSV fetching in the P0 scope.
+- **R2.6** WHERE a node is Unpinned and no Assumed version was chosen for it (R10), THE PostMortem System SHALL skip metadata and OSV fetching.
+- **R2.12** THE PostMortem System SHALL record every `fetched_at` as a timezone-aware UTC time, and SHALL treat a cached entry without a timezone as a cache miss.
 - **R2.7** IF PyPI is unreachable or times out, THEN THE PostMortem System SHALL mark the affected node as Unknown and display the reason (for example "PyPI unreachable" or "PyPI timeout").
 - **R2.8** IF OSV is unreachable or times out, THEN THE PostMortem System SHALL mark the vulnerability status as Unknown and display the reason.
 - **R2.9** IF a package or version does not exist on PyPI, THEN THE PostMortem System SHALL mark the node as Unknown with the reason "not found on PyPI".
@@ -193,6 +198,21 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R9.2** THE PostMortem System SHALL respect `prefers-reduced-motion` and keep text contrast at or above 4.5:1.
 - **R9.3** THE PostMortem System SHALL be fully operable with keyboard only.
 
+### Requirement 10: Assumed-latest versions (R10)
+
+**Scope:** P1, fog reduction (added 1 Dec 2026)
+
+**User Story:** As a developer with a real, mostly unpinned `requirements.txt`, I want the system to examine the versions pip would most likely pick today, clearly labelled as assumed, so that the slab is not mostly fog and I still never mistake an assumption for a pin.
+
+#### Acceptance Criteria
+
+- **R10.1** WHEN a root is Unpinned, or a transitive dependency is not pinned in the manifest, THE PostMortem System SHALL choose as its Assumed version the newest release that satisfies every declared specifier known for it, is not yanked, is not a pre-release (unless a specifier explicitly allows pre-releases), and has a wheel for CPython 3.12 manylinux x86_64. Release data SHALL come only from the PyPI API shapes documented in `.kiro/steering/apis.md`.
+- **R10.2** THE PostMortem System SHALL mark such an organ with `version_source = "assumed-latest"`, show "Assumed: newest version allowed by <specifier>, not pinned" in the evidence drawer, draw the organ with a dashed border, and add an "Assumed" column to the report.
+- **R10.3** THE PostMortem System SHALL recover metadata, detect conflicts and query OSV for Assumed versions as for pinned versions, and SHALL label a conflict or finding on an Assumed version as being on an assumed version.
+- **R10.4** THE PostMortem System SHALL never give an organ with an Assumed version the healthy status. Its best status is "unpinned-ok", styled between healthy and unknown and explained in the legend.
+- **R10.5** THE PostMortem System SHALL expand Assumed versions to at most 3 levels of transitive dependencies and at most 60 Assumed packages per patient. Packages beyond either limit, and packages for which no Assumed version can be chosen, SHALL stay Unknown with the reason shown.
+- **R10.6** WHEN the demo sample or a 30-line unpinned manifest is analysed with a cold cache, THE PostMortem System SHOULD finish the analysis in under 10 seconds.
+
 ## Correctness Properties (Property-Based Tests)
 
 The following properties are validated with Hypothesis. Property IDs P1-P8 are referenced by tests and tasks and are kept verbatim from the requirements draft.
@@ -205,6 +225,9 @@ The following properties are validated with Hypothesis. Property IDs P1-P8 are r
 - **P6** An Unknown node never receives a "healthy" status.
 - **P7** For any operation, applying the diff to the original manifest yields the edited manifest exactly. **Scope: P1 — Deferred (depends on R7)**
 - **P8** OSV dedup count ≤ raw count, and every raw id maps to exactly one deduplicated finding.
+- **P15** An organ with an Assumed version never receives the "healthy" status (R10.4).
+- **P16** An Assumed version satisfies every specifier it was chosen for, has a target wheel, is not yanked, and no newer eligible release exists (R10.1).
+- **P17** Assumed-latest expansion never exceeds 3 transitive levels or 60 Assumed packages; everything beyond is Unknown with a reason (R10.5).
 
 ## Scope Boundaries
 

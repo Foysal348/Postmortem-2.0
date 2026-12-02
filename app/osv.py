@@ -21,7 +21,7 @@ import hashlib
 import json
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 from urllib.parse import quote
 
@@ -52,9 +52,11 @@ HTTP_TIMEOUT = 30
 # Guard against a server that never stops returning page tokens.
 MAX_PAGE_ROUNDS = 100
 
-# Concurrent detail fetches. OSV answers each GET /v1/vulns/{id} in roughly 0.5-2.5 s,
-# and a legacy manifest can match a few hundred records: measured on 222 ids, 10 at a
-# time took 16-28 s and 24 at a time about 5 s.
+# Concurrent detail fetches (per query_vulnerabilities call). OSV answers each
+# GET /v1/vulns/{id} in roughly 0.5-2.5 s, and a legacy manifest can match a few
+# hundred records: measured on 222 ids, 10 at a time took 16-28 s and 24 at a time
+# about 5 s. Task 17.7 (87 ids of the demo sample, median of 3): 24 at a time 2.33 s,
+# 32 at a time 2.26 s, 48 at a time 2.22 s, so 24 is kept.
 DETAIL_CONCURRENCY = 24
 
 SEVERITY_UNKNOWN = "severity unknown"
@@ -280,9 +282,12 @@ def _parse_timestamp(value: object) -> Optional[datetime]:
         text = text[:-1] + "+00:00"
     text = re.sub(r"(\.\d{6})\d+", r"\1", text)
     try:
-        return datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None  # RFC 3339 requires an offset; a naive time is not guessed (R2.12)
+    return parsed.astimezone(timezone.utc)
 
 
 def build_advisory(osv_id: str, record: dict, fetched_at: datetime) -> Advisory:
@@ -495,7 +500,7 @@ async def query_vulnerabilities(
             should_close = True
         return await _query(keys, cache, http_client)
     except Exception as exc:  # R2.10: last-resort guard
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         reason = _failure_reason(exc)
         return OSVResult(
             per_package={k: _unknown(k[0], k[1], reason, OSV_QUERYBATCH_URL, now) for k in keys}
@@ -511,7 +516,7 @@ async def query_vulnerabilities(
 async def _query(
     keys: list[tuple[str, str]], cache: Cache, client: httpx.AsyncClient
 ) -> OSVResult:
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     per_package: dict[tuple[str, str], PackageVulns] = {}
     ids_by_key: dict[tuple[str, str], list[str]] = {}
 

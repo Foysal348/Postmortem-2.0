@@ -152,14 +152,15 @@
     return null;
   }
 
-  function optionText(v, current) {
+  function optionText(v, current, assumed) {
     var text = v.version;
     if (v.target_wheel) text += " \u2014 wheel for the target";
     else if (v.sdist_only) text += " \u2014 sdist only, the resolver will refuse it";
     else text += " \u2014 no wheel for the target";
     if (v.prerelease) text += ", prerelease";
     if (v.yanked) text += ", yanked";
-    if (current && v.version === current) text += " (current pin)";
+    // An Assumed version (R10.2) is the slab's guess, never called a pin.
+    if (current && v.version === current) text += assumed ? " (assumed, not pinned)" : " (current pin)";
     return text;
   }
 
@@ -187,10 +188,11 @@
       return;
     }
     var current = node && node.version;
+    var assumed = Boolean(node && node.version_source === "assumed-latest");
     var preferred = null;
     select.replaceChildren();
     r.body.versions.forEach(function (v) {
-      var option = el("option", null, optionText(v, current));
+      var option = el("option", null, optionText(v, current, assumed));
       option.value = v.version;
       if (preferred === null && v.target_wheel && !v.prerelease && !v.yanked) preferred = v.version;
       select.append(option);

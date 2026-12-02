@@ -34,6 +34,7 @@ from app.visual import (
     ecg_state,
     edge_classes,
     node_classes,
+    node_assumed,
     node_kind,
     node_marker,
     surgery_edge_classes,
@@ -254,12 +255,15 @@ def _layout_input(payload):
     for n in payload["nodes"]:
         entry = VISUAL_LANGUAGE["nodes"][node_kind(n, vulns)]
         second = f"{entry['glyph']} {entry['label']}" + (" + findings" if node_marker(n, vulns) else "")
-        out_nodes.append({"id": n["id"], "lines": [n["id"] + (f" {n['version']}" if n["version"] else ""), second]})
+        first = n["id"] + (f" {n['version']}" if n["version"] else "") + (" (assumed)" if node_assumed(n) else "")
+        out_nodes.append({"id": n["id"], "lines": [first, second]})
     out_edges = []
     for i, e in enumerate(payload["edges"]):
         label = None
         if e.get("conflict") is True:
-            label = [f"torn: needs {e['specifier']}", f"pinned {nodes[e['target']]['version']}"]
+            target = nodes[e["target"]]
+            label = [f"torn: needs {e['specifier']}",
+                     f"{'assumed' if node_assumed(target) else 'pinned'} {target['version']}"]
         out_edges.append({"id": f"e:{i}", "source": e["source"], "target": e["target"], "label": label})
     return out_nodes, out_edges
 

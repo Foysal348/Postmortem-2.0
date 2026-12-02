@@ -10,6 +10,7 @@ from app.visual import (
     ecg_state,
     edge_classes,
     edge_kind,
+    node_assumed,
     node_classes,
     node_kind,
     node_marker,
@@ -20,8 +21,8 @@ from app.visual import (
 )
 
 SECTIONS = {
-    "nodes": {"healthy", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"},
-    "markers": {"has-findings", "has-findings-unknown-severity"},
+    "nodes": {"healthy", "unpinned-ok", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"},
+    "markers": {"has-findings", "has-findings-unknown-severity", "assumed"},
     "edges": {"normal", "conflict", "unknown"},
     "ecg": {"idle", "steady", "survives", "weak", "infected", "arrhythmia"},
     "surgery": {"removed", "impacted", "orphaned", "bystander", "severed"},
@@ -112,7 +113,7 @@ def test_design_class_names():
 
 def test_status_is_never_shown_by_colour_alone():
     nodes = VISUAL_LANGUAGE["nodes"]
-    glyphs = {kind: nodes[kind]["glyph"] for kind in ("healthy", "vulnerable", "conflict", "unknown")}
+    glyphs = {kind: nodes[kind]["glyph"] for kind in ("healthy", "unpinned-ok", "vulnerable", "conflict", "unknown")}
     assert all(glyphs.values())
     assert len(set(glyphs.values())) == len(glyphs)
 
@@ -157,7 +158,7 @@ def test_copy_never_claims_safety_death_or_exploitability():
 # --- node mapping on payload-shaped data ---------------------------------------
 
 
-@pytest.mark.parametrize("status", ["healthy", "conflict", "unknown"])
+@pytest.mark.parametrize("status", ["healthy", "unpinned-ok", "conflict", "unknown"])
 def test_direct_statuses_map_to_their_own_kind(status):
     assert node_kind(_node(status=status)) == status
     assert node_classes(_node(status=status)) == VISUAL_LANGUAGE["nodes"][status]["classes"]
@@ -230,6 +231,67 @@ def test_node_classes_returns_a_copy():
     assert VISUAL_LANGUAGE["nodes"]["healthy"]["classes"] == ["node-healthy"]
 
 
+# --- assumed versions (R10.2, R10.4) -------------------------------------------
+
+
+def _assumed(node_id="six", status="unpinned-ok", finding_count=0):
+    node = _node(node_id, status, finding_count)
+    node.update(pinned=False, version_source="assumed-latest", assumed_spec=">=1.10")
+    return node
+
+
+def test_unpinned_ok_and_assumed_marker_entries():
+    entry = VISUAL_LANGUAGE["nodes"]["unpinned-ok"]
+    assert entry["classes"] == ["node-unpinned-ok"]
+    assert entry["label"] == "Unpinned, assumed OK"
+    assert entry["glyph"] not in (VISUAL_LANGUAGE["nodes"]["healthy"]["glyph"], VISUAL_LANGUAGE["nodes"]["unknown"]["glyph"])
+    assert "not healthy" in entry["legend"] and "not a guarantee" in entry["legend"]
+    assert "pip may pick another version" in entry["legend"]
+    marker = VISUAL_LANGUAGE["markers"]["assumed"]
+    assert marker["classes"] == ["assumed"] and marker["label"] == "Assumed version"
+    assert marker["legend"].startswith("Dashed border: version not pinned in the manifest")
+    assert "not pip's resolution" in marker["legend"]
+
+
+def test_unpinned_ok_breathes_between_healthy_and_the_infected():
+    nodes = VISUAL_LANGUAGE["nodes"]
+    assert nodes["vulnerable-unknown-severity"]["breath_ms"] < nodes["unpinned-ok"]["breath_ms"] < nodes["healthy"]["breath_ms"]
+
+
+def test_unpinned_ok_node_gets_its_kind_and_the_dashed_assumed_marker():
+    node = _assumed()
+    assert node_kind(node) == "unpinned-ok"
+    assert node_marker(node) is None
+    assert node_assumed(node) is True
+    assert node_classes(node) == ["node-unpinned-ok", "assumed"]
+
+
+@pytest.mark.parametrize("status, findings, labels, expected", [
+    ("conflict", 0, (), ["node-conflict", "assumed"]),
+    ("conflict", 1, ("HIGH",), ["node-conflict", "has-findings", "assumed"]),
+    ("vulnerable", 1, ("HIGH",), ["node-vuln", "assumed"]),
+    ("vulnerable", 1, (SEVERITY_UNKNOWN,), ["node-vuln", "sev-unknown", "assumed"]),
+    ("unknown", 0, (), ["node-unknown", "assumed"]),
+])
+def test_assumed_marker_applies_to_every_kind(status, findings, labels, expected):
+    node = _assumed("six", status, findings)
+    assert node_classes(node, _vulns("six", *labels) if labels else {}) == expected
+
+
+@pytest.mark.parametrize("source", [None, "pinned", "", "assumed"])
+def test_only_assumed_latest_gets_the_marker(source):
+    node = _node()
+    node["version_source"] = source
+    assert node_assumed(node) is False
+    assert "assumed" not in node_classes(node)
+
+
+def test_assumed_status_healthy_still_gets_the_dashed_marker():
+    """Defensive: the server never sends this (P15), but a dashed border would still show it."""
+    node = _assumed(status="healthy")
+    assert node_classes(node) == ["node-healthy", "assumed"]
+
+
 # --- edge mapping on payload-shaped data ---------------------------------------
 
 
@@ -291,6 +353,21 @@ def test_ecg_weak_when_there_are_no_nodes():
     assert ecg_state(_payload()) == "weak"
 
 
+def test_ecg_treats_unpinned_ok_like_unknown():
+    assert ecg_state(_payload(_node("a"), _assumed("b"))) == "weak"
+    assert ecg_state(_payload(_assumed("a"), _assumed("b"))) == "weak"
+    assert "assumed version" in VISUAL_LANGUAGE["ecg"]["weak"]["legend"]
+
+
+def test_ecg_assumed_findings_and_conflicts_keep_their_precedence():
+    assert ecg_state(_payload(_assumed("a"), _assumed("b", "vulnerable", 1))) == "infected"
+    assert ecg_state(_payload(_assumed("a", "conflict"))) == "arrhythmia"
+
+
+def test_edge_into_an_unpinned_ok_node_is_normal():
+    assert edge_kind(_edge(False, target="six"), {"six": _assumed()}) == "normal"
+
+
 def test_ecg_infected_when_any_known_finding():
     payload = _payload(_node("a"), _node("b", "unknown"), _node("c", "vulnerable", finding_count=1))
     assert ecg_state(payload) == "infected"
@@ -324,7 +401,7 @@ def test_every_node_kind_has_a_breathing_period():
 
 def test_unknown_drifts_instead_of_breathing():
     assert VISUAL_LANGUAGE["nodes"]["unknown"]["breath_ms"] == 0
-    for kind in ("healthy", "vulnerable", "vulnerable-unknown-severity", "conflict"):
+    for kind in ("healthy", "unpinned-ok", "vulnerable", "vulnerable-unknown-severity", "conflict"):
         assert VISUAL_LANGUAGE["nodes"][kind]["breath_ms"] > 0, kind
 
 

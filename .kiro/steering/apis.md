@@ -64,6 +64,73 @@ Returns package metadata and all available release files for a specific version.
 
 ---
 
+## PyPI Simple API (JSON, PEP 691)
+
+**Endpoint:** `GET https://pypi.org/simple/{normalized-name}/` with header `Accept: application/vnd.pypi.simple.v1+json`
+
+`{normalized-name}` is the PEP 503 normalized name (`packaging.utils.canonicalize_name`, e.g. `Silly_Walk` -> `silly-walk`). Lists every file of every release of one project. Used by `app/surgery/versions.py` (`fetch_versions`) to pick versions (Operate version picker, R10 Assumed versions).
+
+Verified against [PEP 691](https://peps.python.org/pep-0691/) (JSON form), [PEP 700](https://peps.python.org/pep-0700/) (`versions`, `size`, `upload-time`; api-version 1.1+), [PEP 714](https://peps.python.org/pep-0714/) (`core-metadata` rename) and a live request to `https://pypi.org/simple/requests/` (1 Dec 2026: `Content-Type: application/vnd.pypi.simple.v1+json`, `meta.api-version` `"1.4"`).
+
+**Response shape:**
+```json
+{
+  "meta": {"api-version": "1.4"},
+  "name": "holygrail",
+  "versions": ["1.0", "1.1"],
+  "files": [
+    {
+      "filename": "holygrail-1.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/xx/yy/holygrail-1.0.tar.gz",
+      "hashes": {"sha256": "..."},
+      "requires-python": ">=3.7",
+      "size": 1234,
+      "upload-time": "2026-05-14T19:25:26.443000Z",
+      "yanked": "Had a vulnerability"
+    },
+    {
+      "filename": "holygrail-1.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/xx/yy/holygrail-1.1-py3-none-any.whl",
+      "hashes": {"sha256": "..."},
+      "requires-python": null,
+      "size": 5678,
+      "upload-time": "2026-05-14T19:25:26.443000Z",
+      "core-metadata": {"sha256": "..."},
+      "yanked": false
+    }
+  ]
+}
+```
+
+**Fields:**
+
+| Field | Type | Required | Read by PostMortem | Notes |
+|-------|------|----------|--------------------|-------|
+| `meta.api-version` | string | yes | no | `"1.0"` in PEP 691; 1.1+ once PEP 700 fields are present |
+| `name` | string | yes | no | Normalized project name |
+| `versions` | array of strings | yes (PEP 700) | no | All uploaded versions, a set (order not significant); may include versions with no files; strings are not guaranteed valid PEP 440 |
+| `files` | array | yes | yes | One item per file; order not significant |
+| `files[].filename` | string | yes | **yes** | Source of the version and the wheel tags (see below) |
+| `files[].url` | string | yes | no | Download URL |
+| `files[].hashes` | object | yes | no | Hash name -> hex digest; always present, may be `{}` |
+| `files[].requires-python` | string \| null | no | **yes** | Requires-Python of that file; missing, `null` or empty means no restriction |
+| `files[].yanked` | `false` \| `true` \| string | no | **yes** | A non-empty string is a yank reason; `true` or a string means yanked (PEP 592); missing means not yanked |
+| `files[].core-metadata` | `true`/`false` \| object | no | no | PEP 658 metadata at `{url}.metadata`; object = hash name -> digest. PEP 714 name |
+| `files[].dist-info-metadata` | same as above | no | no | PEP 691 original name of `core-metadata`; PEP 714 lets clients read it only when `core-metadata` is absent |
+| `files[].size` | integer | yes (PEP 700) | no | File size in bytes |
+| `files[].upload-time` | string | no | no | ISO 8601 UTC, `yyyy-mm-ddThh:mm:ss.ffffffZ` |
+
+**Implementation notes:**
+- PostMortem reads only `filename`, `requires-python` and `yanked`. The release version and wheel tags are parsed from `filename` with `packaging.utils.parse_wheel_filename` (`*.whl`) and `parse_sdist_filename` (`*.tar.gz`, `*.zip`); other extensions and unparseable names are skipped. The top-level `versions` list is not used, so a version with no files never becomes a choice
+- A release is yanked only when every one of its files is yanked
+- "Target wheel": a non-yanked wheel with a tag in CPython 3.12 / manylinux x86_64 (or `any`) and a Requires-Python that allows 3.12; an unparseable Requires-Python does not exclude the file
+- Live PyPI (1 Dec 2026) sends `core-metadata` together with `data-dist-info-metadata` (same value; the HTML attribute name), not `dist-info-metadata`; it also sends `provenance` per file and a top-level `project-status`, and keys with a leading `_` (e.g. `meta._last-serial`, private per PEP 700). PostMortem reads none of these
+- Only a compact per-version summary is cached (`versions:{name}`), with the real fetch time
+
+**Not used:** the unversioned `GET https://pypi.org/pypi/{name}/json` (and `/latest/json`) is still not queried. Versions come from the Simple API; metadata for a chosen version comes from the versioned JSON endpoint above, then wheel METADATA.
+
+---
+
 ## OSV (Open Source Vulnerabilities) API
 
 ### Batch Query Endpoint

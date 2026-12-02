@@ -15,11 +15,25 @@ Design principles:
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from app.models import CacheStats
+
+
+def _parse_aware(value: object) -> Optional[datetime]:
+    """Stored fetched_at as an aware UTC datetime, or None if it has no timezone or
+    cannot be parsed (R2.12: never reinterpret a naive time)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
 
 
 # Default cache location
@@ -179,8 +193,14 @@ class Cache:
                     self._stats[f"{stat}_misses"] += 1
                     return None
                 response_json, fetched_at_str, ttl_seconds = row
-                fetched_at = datetime.fromisoformat(fetched_at_str)
-                if datetime.now() - fetched_at < timedelta(seconds=ttl_seconds):
+                fetched_at = _parse_aware(fetched_at_str)
+                if fetched_at is None:
+                    # R2.12: a row without a timezone was written in local time by an
+                    # older build. Reading it as UTC could put it in the future, so it
+                    # is a miss; the caller fetches again and overwrites the row.
+                    self._stats[f"{stat}_misses"] += 1
+                    return None
+                if datetime.now(timezone.utc) - fetched_at < timedelta(seconds=ttl_seconds):
                     self._stats[f"{stat}_hits"] += 1
                     return json.loads(response_json), fetched_at
                 cursor.execute(f"DELETE FROM {table} WHERE {key_column} = ?", (key,))
@@ -222,7 +242,7 @@ class Cache:
             try:
                 cursor = conn.cursor()
                 response_json = json.dumps(response)
-                fetched_at = datetime.now()
+                fetched_at = datetime.now(timezone.utc)
 
                 cursor.execute(
                     """
@@ -270,7 +290,7 @@ class Cache:
             try:
                 cursor = conn.cursor()
                 response_json = json.dumps(response)
-                fetched_at = datetime.now()
+                fetched_at = datetime.now(timezone.utc)
 
                 cursor.execute(
                     """
@@ -318,7 +338,7 @@ class Cache:
             try:
                 cursor = conn.cursor()
                 response_json = json.dumps(response)
-                fetched_at = datetime.now()
+                fetched_at = datetime.now(timezone.utc)
 
                 cursor.execute(
                     """

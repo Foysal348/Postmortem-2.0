@@ -20,8 +20,15 @@ Endpoints (P0, plus the P1 operating theatre and report routes):
                                           result for this patient, if any.
 
 Orchestration of GET /api/patients/{id} (built once per patient, then memoized):
-  metadata (R2) -> declared graph (R3) -> detect_conflicts + mark_conflicts (R4)
-  -> query_vulnerabilities for every node with a pinned version (R5) -> OSV status.
+  metadata (R2) + Assumed versions (R10) -> declared graph (R3)
+  -> query_vulnerabilities for the manifest pins (alongside the graph) and for the
+     Assumed versions (one batch per expansion level, started as soon as that level
+     is chosen, so it overlaps the next level) (R5, R10.3, R10.6)
+  -> detect_conflicts + mark_conflicts (R4) -> OSV status.
+
+Assumed nodes (version_source "assumed-latest") follow the same OSV rules as pinned
+ones, with UNPINNED_OK in place of HEALTHY: conflict -> CONFLICT, a known finding ->
+VULNERABLE, OSV unknown -> UNKNOWN, otherwise UNPINNED_OK. Never HEALTHY (R10.4).
 
 How OSV outcomes map onto NodeStatus (applied after mark_conflicts):
 - UNKNOWN stays UNKNOWN. OSV never relabels a node with missing metadata (R2.11).
@@ -64,6 +71,7 @@ import uuid
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
@@ -98,7 +106,8 @@ from app.models import (
     PackageVulns,
     ValidationResult,
 )
-from app.osv import query_vulnerabilities
+from app.osv import OSV_QUERYBATCH_URL, query_vulnerabilities
+from app.osv import _unknown as osv_unknown
 from app.report import export_report
 from app.surgery.operations import OperationError, build_edited_manifest, compute_diff, unified_diff
 from app.surgery.plans import DEMO_PLANS
@@ -226,8 +235,13 @@ def _osv_reason(pv: Optional[PackageVulns]) -> Optional[str]:
 
 
 def _apply_osv_status(node: PackageNode, pv: Optional[PackageVulns]) -> None:
-    """Map the OSV outcome onto NodeStatus (see module docstring for the rules)."""
-    if node.status != NodeStatus.HEALTHY:
+    """
+    Map the OSV outcome onto NodeStatus (see module docstring for the rules).
+
+    HEALTHY (pinned) and UNPINNED_OK (Assumed) follow the same rules; an Assumed node
+    with no finding stays UNPINNED_OK, never HEALTHY (R10.4).
+    """
+    if node.status not in (NodeStatus.HEALTHY, NodeStatus.UNPINNED_OK):
         return  # UNKNOWN and CONFLICT are kept; VULNERABLE cannot occur yet
     if pv is None or pv.is_unknown:
         node.status = NodeStatus.UNKNOWN
@@ -236,16 +250,39 @@ def _apply_osv_status(node: PackageNode, pv: Optional[PackageVulns]) -> None:
         node.status = NodeStatus.VULNERABLE
 
 
+def _node_version(node: PackageNode) -> Optional[str]:
+    """The version the node was judged at: the pin, else the Assumed version."""
+    return str(node.version) if node.version is not None else None
+
+
+async def _guarded_osv(
+    pairs: list[tuple[str, str]], cache: Cache, client: httpx.AsyncClient
+) -> OSVResult:
+    """query_vulnerabilities, with any escaping exception turned into Unknown results."""
+    try:
+        return await query_vulnerabilities(pairs, cache, client)
+    except Exception as exc:  # query_vulnerabilities is not expected to raise
+        now = datetime.now(timezone.utc)
+        reason = str(exc) or type(exc).__name__
+        return OSVResult(per_package={p: osv_unknown(p[0], p[1], reason, OSV_QUERYBATCH_URL, now) for p in pairs})
+
+
 async def analyse(
     validation: ValidationResult, cache: Cache, client: httpx.AsyncClient
 ) -> Analysis:
     """
     Run metadata -> graph -> conflicts, and OSV, for one patient.
 
-    OSV only needs the versions pinned in the manifest (every other node of a
-    declared graph has no version), so the OSV lookup runs at the same time as
-    metadata recovery instead of after it. Both share one httpx client and the
-    cache, and neither raises.
+    The versions pinned in the manifest are known up front, so their OSV lookup runs
+    at the same time as metadata recovery and graph expansion instead of after it.
+    Assumed versions (R10) are reported level by level by the expansion
+    (`on_assumed_versions`); each level's new (name, version) pairs start their own
+    OSV batch at once, so OSV overlaps the expansion of the next level (R10.6). A
+    pair is queried at most once; a re-chosen version is a new pair, and the result
+    for an abandoned version is simply not used. Any final Assumed pair that was not
+    reported (for example a graph builder without the callback) is queried in one
+    last batch. Everything shares one httpx client and the cache, and nothing here
+    raises.
     """
     keys = list(dict.fromkeys(
         (r.canonical_name, str(v))
@@ -256,17 +293,42 @@ async def analyse(
     async def vulnerabilities() -> OSVResult:
         return await query_vulnerabilities(keys, cache, client) if keys else OSVResult()
 
-    graph, result = await asyncio.gather(
-        build_declared_graph_async(validation.requirements, cache, client),
-        vulnerabilities(),
-    )
-    metadata_status = {
-        n.id: {
-            "status": "unknown" if n.status == NodeStatus.UNKNOWN else "recovered",
-            "reason": n.unknown_reason,
+    assumed_tasks: dict[tuple[str, str], asyncio.Future] = {}
+
+    def start_assumed(pairs: list[tuple[str, str]]) -> None:
+        new = [p for p in dict.fromkeys(pairs) if p not in assumed_tasks]
+        if new:
+            task = asyncio.ensure_future(_guarded_osv(new, cache, client))
+            for pair in new:
+                assumed_tasks[pair] = task
+
+    try:
+        graph, result = await asyncio.gather(
+            build_declared_graph_async(
+                validation.requirements, cache, client, on_assumed_versions=start_assumed,
+            ),
+            vulnerabilities(),
+        )
+        metadata_status = {
+            n.id: {
+                "status": "unknown" if n.status == NodeStatus.UNKNOWN else "recovered",
+                "reason": n.unknown_reason,
+            }
+            for n in graph.nodes()
         }
-        for n in graph.nodes()
-    }
+
+        start_assumed([
+            (n.id, str(n.assumed_version))
+            for n in graph.nodes()
+            if n.is_assumed and n.assumed_version is not None
+        ])
+        assumed_per_package: dict[tuple[str, str], PackageVulns] = {}
+        for batch in await asyncio.gather(*dict.fromkeys(assumed_tasks.values())):
+            assumed_per_package.update(batch.per_package)
+    finally:
+        for task in assumed_tasks.values():
+            if not task.done():
+                task.cancel()
 
     conflicts = detect_conflicts(graph)
     mark_conflicts(graph, conflicts)
@@ -276,6 +338,8 @@ async def analyse(
         pv = None
         if node.pinned_version is not None:
             pv = result.per_package.get((node.id, str(node.pinned_version)))
+        elif node.is_assumed and node.assumed_version is not None:
+            pv = assumed_per_package.get((node.id, str(node.assumed_version)))
         osv[node.id] = pv
         _apply_osv_status(node, pv)
 
@@ -338,7 +402,7 @@ def _vulnerability_json(node: PackageNode, pv: Optional[PackageVulns]) -> dict[s
     if pv is None:
         reason = OSV_NOT_QUERIED_REASON
         return {
-            "version": str(node.pinned_version) if node.pinned_version is not None else None,
+            "version": _node_version(node),
             "raw_count": None,
             "dedup_count": None,
             "label": f"Vulnerability status unknown: {reason}",
@@ -391,20 +455,26 @@ def graph_json(patient: Patient) -> dict[str, Any]:
     for node in graph.nodes():
         pv = analysis.osv.get(node.id)
         status_counts[node.status.value] += 1
-        version = str(node.pinned_version) if node.pinned_version is not None else None
+        pinned_version = str(node.pinned_version) if node.pinned_version is not None else None
         finding_count = len(pv.findings) if pv is not None and not pv.is_unknown else 0
         nodes.append(
             {
                 "id": node.id,
                 "canonical_name": node.canonical_name,
-                "version": version,
-                "pinned_version": version,
+                # The pin, or the Assumed version (R10.2): check version_source.
+                "version": _node_version(node),
+                "pinned_version": pinned_version,
                 "requested_spec": node.requested_spec,
                 "pinned": node.pinned,
                 "is_root": node.is_root,
                 "status": node.status.value,
                 "unknown_reason": node.unknown_reason,
                 "evidence": node.evidence.model_dump(mode="json") if node.evidence else None,
+                "version_source": node.version_source,
+                "assumed_spec": node.assumed_spec,
+                "version_evidence": (
+                    node.version_evidence.model_dump(mode="json") if node.version_evidence else None
+                ),
                 "metadata": analysis.metadata_status.get(
                     node.id, {"status": "unknown", "reason": None}
                 ),
