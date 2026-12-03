@@ -1,11 +1,11 @@
-# PostMortem 2.0 on Hugging Face Spaces (Docker SDK), the backup to Render.
+# PostMortem 2.0 in Docker, for running it locally. The hosted demo runs on Render.
 # Build, environment and start command mirror render.yaml.
 FROM python:3.12.7-slim
 
 # Same uv version as render.yaml's buildCommand, installed into the system Python.
 RUN pip install --no-cache-dir uv==0.12.17
 
-# Spaces runs the container as a non-root user with UID 1000.
+# Run as a non-root user (UID 1000).
 RUN useradd -m -u 1000 user
 USER user
 # UV_PYTHON_DOWNLOADS=never: use this image's Python 3.12.7 (Render: PYTHON_VERSION 3.12.7).
@@ -23,6 +23,6 @@ COPY --chown=user . .
 RUN uv sync --frozen --no-dev
 
 EXPOSE 7860
-# --proxy-headers / --forwarded-allow-ips: the Spaces proxy sets X-Forwarded-For, so the
+# --proxy-headers / --forwarded-allow-ips: behind a reverse proxy that sets X-Forwarded-For, the
 # per-address rate limit on /operations sees the visitor, not the proxy.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860", "--proxy-headers", "--forwarded-allow-ips", "*"]
