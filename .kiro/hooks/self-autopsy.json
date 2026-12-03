@@ -13,7 +13,7 @@
     },
     {
       "name": "Self-autopsy when dependencies change",
-      "description": "Re-run the self-autopsy whenever pyproject.toml or uv.lock is saved.",
+      "description": "PostFileSave fires when the Kiro agent saves or edits pyproject.toml (or uv.lock), not on manual saves in the editor (https://kiro.dev/docs/hooks/types). uv.lock is normally rewritten by the uv process itself (uv lock, uv add), which is not an agent file save, so in practice only an agent edit to pyproject.toml triggers it. After changing dependencies any other way, run /self-autopsy or python -m uv run python scripts/self_autopsy.py by hand.",
       "trigger": "PostFileSave",
       "matcher": "(^|[\\\\/])(pyproject\\.toml|uv\\.lock)$",
       "action": {

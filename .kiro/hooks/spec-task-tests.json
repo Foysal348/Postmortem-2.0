@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run tests for files changed by a spec task",
+      "description": "PostTaskExec fires after a spec task finishes (IDE and CLI V3, https://kiro.dev/docs/hooks/types; trigger name from https://kiro.dev/docs/ide/whats-new-v1/hooks/). Runs the tests related to every app/ or tests/ .py file changed since the last commit (git diff --name-only HEAD) plus untracked app/ and tests/ files; with no such file it runs the whole suite. Uncommitted earlier work is included, so the set can be larger than one task's changes. Passing output goes to the agent's context; failures come back as a hook error. To run it by hand: python -m uv run python scripts/hooks/run_related_tests.py --changed.",
+      "trigger": "PostTaskExec",
+      "action": {
+        "type": "command",
+        "command": "python -m uv run python scripts/hooks/run_related_tests.py --changed"
+      },
+      "timeout": 600
+    }
+  ]
+}

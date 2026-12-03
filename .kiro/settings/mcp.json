@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "chrome", "--isolated", "--viewport-size", "1440x900"],
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}

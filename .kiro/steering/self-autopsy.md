@@ -13,4 +13,5 @@ Run PostMortem 2.0's own analysis on this repository's dependencies:
    and a declared graph is not a resolver result.
 4. Do not change dependencies on your own; propose upgrades and let the user decide.
 
-The same command runs from `.kiro/hooks/self-autopsy.json` when `pyproject.toml` or `uv.lock` is saved.
+The same command runs from `.kiro/hooks/self-autopsy.json` when the Kiro agent saves `pyproject.toml` (or `uv.lock`).
+Manual editor saves and `uv.lock` rewrites by `uv` itself do not trigger it; use this command then.

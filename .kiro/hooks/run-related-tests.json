@@ -3,7 +3,7 @@
   "hooks": [
     {
       "name": "Run related tests on save",
-      "description": "When an app/**/*.py or tests/**/*.py file is saved, run the tests related to it (the test itself, or every test that imports the saved module directly or through app.main). Passing output goes to the agent's context; failures come back as a hook error to fix.",
+      "description": "PostFileSave fires when the Kiro agent saves or edits a file matching app/**/*.py or tests/**/*.py (per https://kiro.dev/docs/hooks/types, manual saves in the editor do not fire it). Runs the tests related to that file: a saved test file runs alone; an app module runs every test that imports it directly or through app.main; a module with no related test falls back to its package's unit tests or the tests/unit/test_api.py smoke test, not the whole suite. Passing output goes to the agent's context; failures come back as a hook error to fix. To run it by hand: python -m uv run python scripts/hooks/run_related_tests.py <path>.",
       "trigger": "PostFileSave",
       "matcher": "(^|[\\\\/])(app|tests)[\\\\/].*\\.py$",
       "action": {

@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["app/metadata.py", "app/osv.py", "app/surgery/versions.py", "app/graph.py"]
+---
+
 # External APIs - Real Shapes
 
 This document defines the actual shapes and responses from external APIs used by PostMortem 2.0.
