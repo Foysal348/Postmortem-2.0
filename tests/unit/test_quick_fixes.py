@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -71,7 +71,7 @@ def test_a_manifest_line_whose_marker_does_not_apply_is_not_in_the_graph():
     def lookup(req):
         asked.append(req.canonical_name)
         return MetadataResult(package_name=req.canonical_name, version="1", dependencies=[],
-                              evidence=Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now()))
+                              evidence=Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now(timezone.utc)))
 
     roots = [_req("click", "==6.7"), _req("pywin32", "==306", 'sys_platform == "win32"'),
              _req("uvloop", "==0.19.0", 'sys_platform == "linux"')]

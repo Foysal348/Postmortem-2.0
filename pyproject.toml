@@ -5,9 +5,10 @@ description = "PostMortem 2.0 - an interactive dependency surgery lab for Python
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi[standard]==0.115.6",
+    "fastapi[standard]==0.133.1",
+    "starlette==1.3.1",  # pinned explicitly: first release with no known OSV record (R5.1)
     "uvicorn[standard]==0.34.0",
-    "jinja2==3.1.5",
+    "jinja2==3.1.6",
     "packaging==24.2",
     "networkx==3.4.2",
     "httpx==0.28.1",

@@ -9,7 +9,7 @@ extra-guarded edges are always dropped.
 **Validates: Requirements 3.1, 3.2**
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from hypothesis import given, settings, strategies as st
 from packaging.markers import Marker
@@ -79,7 +79,7 @@ def _edge_marker(draw):
 
 
 def _evidence() -> Evidence:
-    return Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now())
+    return Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now(timezone.utc))
 
 
 def _oracle(marker):

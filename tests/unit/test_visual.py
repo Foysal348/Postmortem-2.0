@@ -7,6 +7,11 @@ import pytest
 from app.visual import (
     SEVERITY_UNKNOWN,
     VISUAL_LANGUAGE,
+    after_edge_classes,
+    after_edge_kind,
+    after_node_classes,
+    after_node_kind,
+    after_version,
     ecg_state,
     edge_classes,
     edge_kind,
@@ -14,6 +19,7 @@ from app.visual import (
     node_classes,
     node_kind,
     node_marker,
+    severity_text,
     surgery_edge_classes,
     surgery_edge_kind,
     surgery_node_classes,
@@ -26,6 +32,7 @@ SECTIONS = {
     "edges": {"normal", "conflict", "unknown"},
     "ecg": {"idle", "steady", "survives", "weak", "infected", "arrhythmia"},
     "surgery": {"removed", "impacted", "orphaned", "bystander", "severed"},
+    "after": {"changed", "removed", "healed"},
 }
 
 
@@ -147,6 +154,20 @@ def test_required_honesty_labels():
     assert "Not a guarantee" in VISUAL_LANGUAGE["ecg"]["steady"]["legend"]
 
 
+def test_unknown_legend_no_longer_says_unpinned_means_unknown():
+    """Since R10 an unpinned line gets an Assumed version unless none can be chosen."""
+    legend = VISUAL_LANGUAGE["nodes"]["unknown"]["legend"]
+    assert "or the package is unpinned" not in legend
+    assert "no version could be assumed for an unpinned line" in legend
+
+
+def test_legends_say_the_label_names_the_severity():
+    """R9.4: severity is text, not only breathing speed."""
+    assert "the label names the worst known severity" in VISUAL_LANGUAGE["nodes"]["vulnerable"]["legend"]
+    assert "worst known severity" in VISUAL_LANGUAGE["markers"]["has-findings"]["legend"]
+    assert "red glow" in VISUAL_LANGUAGE["markers"]["has-findings"]["legend"]
+
+
 def test_copy_never_claims_safety_death_or_exploitability():
     allowed = "does not mean safe"
     for text in _all_copy():
@@ -229,6 +250,31 @@ def test_node_classes_returns_a_copy():
     classes = node_classes(_node())
     classes.append("tampered")
     assert VISUAL_LANGUAGE["nodes"]["healthy"]["classes"] == ["node-healthy"]
+
+
+# --- severity as text (R9.4) -----------------------------------------------------
+
+
+@pytest.mark.parametrize("status, count, labels, expected", [
+    ("vulnerable", 2, ("LOW", "HIGH"), "HIGH"),
+    ("vulnerable", 2, ("MEDIUM", SEVERITY_UNKNOWN), "MEDIUM"),
+    ("vulnerable", 1, (SEVERITY_UNKNOWN,), SEVERITY_UNKNOWN),
+    ("vulnerable", 1, (), SEVERITY_UNKNOWN),
+    ("conflict", 3, ("CRITICAL",), "CRITICAL"),
+    ("conflict", 1, (SEVERITY_UNKNOWN,), SEVERITY_UNKNOWN),
+    ("conflict", 0, (), None),
+    ("healthy", 0, (), None),
+    ("unknown", 1, ("LOW",), "LOW"),
+])
+def test_severity_text_is_the_worst_known_severity_or_says_unknown(status, count, labels, expected):
+    node = _node("a", status, finding_count=count)
+    assert severity_text(node, _vulns("a", *labels) if labels else {}) == expected
+
+
+def test_severity_text_never_invents_critical():
+    node = _node("a", "vulnerable", finding_count=1)
+    assert severity_text(node, _vulns("a", None)) == SEVERITY_UNKNOWN
+    assert severity_text(node, _vulns("other", "CRITICAL")) == SEVERITY_UNKNOWN
 
 
 # --- assumed versions (R10.2, R10.4) -------------------------------------------
@@ -492,3 +538,60 @@ def test_surgery_edge_kinds():
     other = {"source": "flask", "target": "jinja2"}
     assert surgery_edge_kind(other, result) == "bystander"
     assert surgery_edge_classes(other, result) == ["fr-dimmed"]
+
+
+# --- after-state overlay (R7.7) -------------------------------------------------
+
+# Shaped like a passing POST /api/patients/{id}/operations response for Plan A
+# plus a removed flask line (only the fields the overlay reads).
+OPERATE_PASS = {
+    "operations": [{"kind": "set_pin", "package": "urllib3", "new_spec": "==1.23"},
+                   {"kind": "remove_pin", "package": "flask", "new_spec": None}],
+    "resolution": {"ok": True, "resolved": {"requests": "2.19.0", "urllib3": "1.23", "certifi": "1.0"}},
+}
+
+
+def test_after_classes_and_labels_say_simulation():
+    after = VISUAL_LANGUAGE["after"]
+    assert after["changed"]["classes"] == ["after-changed"]
+    assert after["removed"]["classes"] == ["after-removed"]
+    assert after["healed"]["classes"] == ["after-healed"]
+    for entry in after.values():
+        assert "(simulation)" in entry["label"]
+    assert "runtime not tested" in after["changed"]["legend"] and "unchanged" in after["changed"]["legend"]
+
+
+def test_after_overlay_from_a_passing_operate():
+    """**Validates: Requirements 7.7**"""
+    urllib3 = {**_node("urllib3", "conflict"), "version": "1.24.1"}
+    requests = {**_node("requests", "conflict"), "version": "2.19.0"}
+    flask = {**_node("flask", "vulnerable", 4), "version": "0.12.2"}
+    assert after_node_kind(urllib3, OPERATE_PASS) == "changed"
+    assert after_version("urllib3", OPERATE_PASS) == "1.23"
+    assert after_node_classes(urllib3, OPERATE_PASS) == ["after-changed"]
+    assert after_node_kind(requests, OPERATE_PASS) == "unchanged"
+    assert after_node_classes(requests, OPERATE_PASS) == []
+    assert after_node_kind(flask, OPERATE_PASS) == "removed"
+    assert after_node_classes(flask, OPERATE_PASS) == ["after-removed"]
+    assert after_edge_kind(_edge(conflict=True), OPERATE_PASS) == "healed"
+    assert after_edge_classes(_edge(conflict=True), OPERATE_PASS) == ["after-healed"]
+    assert after_edge_kind(_edge(conflict=False, target="certifi"), OPERATE_PASS) == "unchanged"
+    assert after_edge_classes(_edge(conflict=False, target="certifi"), OPERATE_PASS) == []
+    into_flask = {"source": "flask", "target": "jinja2", "conflict": True}
+    assert after_edge_kind(into_flask, OPERATE_PASS) == "removed"
+
+
+@pytest.mark.parametrize("response", [
+    None, {}, {"resolution": None},
+    {"resolution": {"ok": False, "resolved": None}},
+    {"resolution": {"ok": False, "inconclusive": True, "resolved": None}},
+    {"resolution": {"ok": "true", "resolved": {"urllib3": "1.23"}}},
+    {"resolution": {"ok": True, "resolved": {}}},
+    {"resolution": {"ok": True, "resolved": ["urllib3"]}},
+])
+def test_no_overlay_without_a_constraint_pass(response):
+    node = {**_node("urllib3", "conflict"), "version": "1.24.1"}
+    assert after_node_kind(node, response) is None
+    assert after_node_classes(node, response) == []
+    assert after_edge_kind(_edge(conflict=True), response) is None
+    assert after_version("urllib3", response) is None

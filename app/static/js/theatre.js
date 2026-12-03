@@ -8,16 +8,30 @@
  *   replaces the older.
  * - "Suggest a cure" fills the tray from POST /api/patients/{id}/suggest.
  * - "Operate" sends the tray to POST /api/patients/{id}/operations (pip dry-run).
- * - The demo patient gets two rehearsed plans; "Compare A vs B" runs both, one after
- *   the other (the server runs one resolver at a time), and shows them side by side.
+ * - The demo patient gets rehearsed plans (two or three); "Compare" runs them one after
+ *   the other (the server runs one resolver at a time), shows them side by side, and
+ *   puts one comparison line above the cards, computed from the responses (changed
+ *   lines, known OSV findings left, verdict). It never claims more than they show.
  *
  * Every verdict ("The patient survives" / "The patient dies on the table") is shown
- * with the honesty line from the server ("... - runtime not tested"). On a pass the
+ * with the honesty line from the server ("... - runtime not tested"). A surviving card
+ * also says how many known OSV findings remain after the surgery (from osv_after), or
+ * that the number is unknown. Server notes ("set_pin x==1: changed 1 line(s)") are not
+ * shown raw: each operation is told in words from the operation and the diff
+ * ("Pinned urllib3 to 1.23 (line 9)"). On a pass the
  * heart monitor shows the pale cyan "survives" trace; it goes back to the patient's
- * own rhythm when the tray is cleared or a new patient arrives.
+ * own rhythm when the tray is cleared or a new patient arrives. A run the resolver did
+ * not finish (resolution.inconclusive, R7.6) is "The surgery was inconclusive": the
+ * same neutral card as a surgery that could not run, never "dies", never "survives".
+ * - After an Operate that passes, the graph shows the after state as a labelled
+ *   simulation (window.PostMortem.graph.showAfter, R7.7). Every new surgery, Clear the
+ *   tray and a new patient take it off; a failed or inconclusive run and Compare show
+ *   none.
  * - "Download the autopsy report" links (R8) point at GET /report.md and /report.json
- *   for the loaded patient; after a surgery a link under the results says the report
- *   now includes it.
+ *   for the loaded patient. The server keeps only the last surgery, so after Operate
+ *   the card's link names it, and after Compare one link under all the cards names the
+ *   plan the report holds and the plans it does not (two links to one file would
+ *   suggest each card has its own report).
  *
  * Security: all text goes in with textContent or Element.append(string). Answers for
  * a previous request or another patient are ignored (a request counter).
@@ -27,6 +41,7 @@
 
   var PM = window.PostMortem;
   var MAX_TRAY = 10;
+  var MAX_PLANS = 3;   // R7.5: up to three candidate operations side by side
   var TIMEOUT_MS = 150000;
 
   var tray = [];
@@ -227,12 +242,69 @@
     return pins;
   }
 
+  // A rewritten line is one removed plus one added line; count it once.
+  function changedLines(diff) {
+    var changed = (diff || []).filter(function (d) { return d.type !== "unchanged"; });
+    var removed = changed.filter(function (d) { return d.type === "removed"; }).length;
+    return Math.max(removed, changed.length - removed);
+  }
+
+  // ---------- operations told in words (P1-08) ----------
+
+  function canonical(name) { return String(name || "").toLowerCase().replace(/[-_.]+/g, "-"); }
+
+  function lineName(text) {
+    var m = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(String(text || ""));
+    return m ? canonical(m[1]) : null;
+  }
+
+  function linesOf(diff, pkg, type) {
+    var want = canonical(pkg);
+    return (diff || []).filter(function (d) { return d.type === type && lineName(d.text) === want; })
+      .map(function (d) { return d.line; });
+  }
+
+  function lineWords(nums) { return (nums.length === 1 ? "line " : "lines ") + nums.join(", "); }
+
+  // "Pinned urllib3 to 1.23 (line 9)", built from the operation and the diff, never
+  // from the server's internal note.
+  function opStory(op, diff) {
+    var pkg = op.package;
+    if (op.kind === "force_remove") return "Force remove " + pkg + " is graph only: no manifest line changed.";
+    if (op.kind === "remove_pin") {
+      var gone = linesOf(diff, pkg, "removed");
+      return "Removed the line for " + pkg + (gone.length ? " (" + lineWords(gone) + ")" : "") +
+        "; pip may still bring it back as a dependency of another package.";
+    }
+    var spec = String(op.new_spec || "");
+    var what = /^==[^=,]+$/.test(spec) ? "Pinned " + pkg + " to " + spec.slice(2) : "Set " + pkg + " to " + pkg + spec;
+    var added = linesOf(diff, pkg, "added");
+    if (!added.length) return what + " (no line changed).";
+    return what + (linesOf(diff, pkg, "removed").length ? "" : " on a new line") + " (" + lineWords(added) + ").";
+  }
+
+  function storySection(b) {
+    var list = el("ul", "result-ops");
+    (b.operations || []).forEach(function (op) { list.append(el("li", null, opStory(op, b.diff))); });
+    return list.children.length ? list : null;
+  }
+
+  // P1-04: a surviving card says what is left, so "survives" never reads as "cured".
+  function findingsLeft(b) {
+    if (!b.osv_after) return "Known OSV findings after the surgery are unknown: they were not computed.";
+    var after = sumFindings(b.osv_after);
+    if (after.unknown) {
+      return "At least " + plural(after.total, "known OSV finding remains", "known OSV findings remain") + "; " +
+        plural(after.unknown, "package", "packages") + " could not be checked. Not proof of exploitability.";
+    }
+    if (after.total === 0) return "No known OSV finding remains; no OSV record does not mean safe.";
+    return plural(after.total, "known OSV finding remains", "known OSV findings remain") + "; not proof of exploitability.";
+  }
+
   function diffSection(b) {
     var s = el("section", "result-section");
     var changed = (b.diff || []).filter(function (d) { return d.type !== "unchanged"; });
-    var removed = changed.filter(function (d) { return d.type === "removed"; }).length;
-    var added = changed.length - removed;
-    var count = Math.max(removed, added);
+    var count = changedLines(b.diff);
     s.append(el("h5", null, count === 0 ? "No line changed" : plural(count, "line changed", "lines changed")));
     var list = el("ul", "diff");
     changed.forEach(function (d) {
@@ -251,7 +323,8 @@
     s.append(el("h5", null, "Known OSV findings (after alias dedup)"));
     var before = sumFindings(b.osv_before);
     if (!b.osv_after) {
-      s.append(el("p", null, "Before: " + before.total + ". After: not computed, because there is no installable set."));
+      s.append(el("p", null, "Before: " + before.total + ". After: not computed, because " +
+        (b.resolution && b.resolution.inconclusive === true ? "the resolver did not finish." : "there is no installable set.")));
       return s;
     }
     var after = sumFindings(b.osv_after);
@@ -303,36 +376,95 @@
       article.className = "result-card result-error";
       article.append(el("p", "verdict", "The surgery could not run"));
       article.append(el("p", null, failureText(r, "The surgery")));
-      return { node: article, survives: false, heading: heading };
+      return { node: article, ran: false, survives: false, inconclusive: false, heading: heading, lines: 0, after: null };
     }
     var b = r.body;
     var survives = b.resolution.ok === true;
-    article.className = "result-card " + (survives ? "result-survives" : "result-dies");
-    article.append(el("p", "verdict", (survives ? "\u2665 " : "\u2620 ") + b.verdict));
+    var inconclusive = !survives && b.resolution.inconclusive === true;
+    article.className = "result-card " + (survives ? "result-survives" : inconclusive ? "result-error" : "result-dies");
+    article.append(el("p", "verdict", (survives ? "\u2665 " : inconclusive ? "? " : "\u2620 ") + b.verdict));
     article.append(el("p", "honesty", b.honesty || b.resolution.label));
-    (b.operations || []).length && article.append(el("p", "result-ops", "Operations: " + b.operations.map(opText).join("; ") + "."));
+    if (survives) article.append(el("p", "verdict-findings", findingsLeft(b)));
+    var story = storySection(b);
+    if (story) article.append(story);
     if (!survives && b.resolution.error) {
-      article.append(el("p", "coroner-title", "Coroner\u2019s note (pip says):"));
+      article.append(el("p", "coroner-title", inconclusive ? "Why the resolver did not finish:" : "Coroner\u2019s note (pip says):"));
       article.append(el("pre", "coroner", b.resolution.error));
     }
     article.append(diffSection(b));
     article.append(osvSection(b));
     var res = resolvedSection(b);
     if (res) article.append(res);
-    if ((b.notes || []).length) {
-      var notes = el("ul", "result-notes");
-      b.notes.forEach(function (n) { notes.append(el("li", null, n)); });
-      article.append(notes);
-    }
-    return { node: article, survives: survives, heading: heading };
+    return { node: article, ran: true, survives: survives, inconclusive: inconclusive, heading: heading,
+             lines: changedLines(b.diff), after: b.osv_after ? sumFindings(b.osv_after) : null };
   }
 
-  function show(cards, compare) {
+  // before and after are optional nodes placed above and below the cards.
+  function show(cards, compare, before, after) {
     var box = $("theatre-results");
     box.className = "theatre-results" + (compare ? " compare" : "");
     box.replaceChildren();
+    if (before) box.append(before);
     cards.forEach(function (c) { box.append(c.node); });
+    if (after) box.append(after);
     if (cards[0]) cards[0].heading.focus();
+  }
+
+  // ---------- the comparison line (P1-03) ----------
+  // Computed from the responses only: changed lines, known OSV findings left (null
+  // when any package could not be checked), and the verdict. Works for 2 or 3 plans.
+
+  function joinNames(names) {
+    if (names.length <= 1) return names.join("");
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function leftCount(c) { return c.after && !c.after.unknown ? c.after.total : null; }
+
+  function findingsWords(n) { return plural(n, "known OSV finding", "known OSV findings"); }
+
+  function fewest(names, values, what) {
+    // An unknown count could be the lowest, so no "fewest" is claimed then.
+    if (values.some(function (v) { return v === null; })) return null;
+    var best = Math.min.apply(null, values);
+    if (values.every(function (v) { return v === best; })) return null;
+    var who = names.filter(function (n, i) { return values[i] === best; });
+    return "fewest " + what + ": " + joinNames(who) + " (" + best + ")";
+  }
+
+  function compareLine(names, cards, conflicts) {
+    var all = cards.length === 2 ? "Both" : cards.length === 3 ? "All three" : "All " + cards.length;
+    if (cards.length > 1 && cards.every(function (c) { return c.survives; })) {
+      var lines = cards.map(function (c) { return c.lines; });
+      var left = cards.map(leftCount);
+      var sameLines = lines.every(function (n) { return n === lines[0]; });
+      var sameLeft = left.every(function (n) { return n !== null && n === left[0]; });
+      var verb = conflicts > 0 ? "close the " + (conflicts === 1 ? "torn artery" : plural(conflicts, "torn artery", "torn arteries"))
+        : "pass the resolver";
+      var text;
+      if (sameLines && sameLeft) {
+        text = all + " " + verb + " with " + plural(lines[0], "changed line", "changed lines") + " each; " +
+          findingsWords(left[0]) + (left[0] === 1 ? " remains" : " remain") + " after each.";
+      } else {
+        text = all + " " + verb + ": " + cards.map(function (c, i) {
+          return names[i] + " changes " + plural(c.lines, "line", "lines") + " and leaves " +
+            (left[i] === null ? "an unknown number of known OSV findings" : findingsWords(left[i]));
+        }).join("; ") + ".";
+        var best = [fewest(names, lines, "changed lines"), fewest(names, left, "known OSV findings left")]
+          .filter(Boolean);
+        if (best.length) text += " " + best.join("; ").replace(/^f/, "F") + ".";
+      }
+      return text + (conflicts > 0 ? " Closing the conflict is not the same as healing the patient."
+        : " Passing the resolver is not the same as healing the patient.");
+    }
+    return cards.map(function (c, i) {
+      if (!c.ran) return names[i] + " could not run";
+      if (c.inconclusive) return names[i] + " was inconclusive (the resolver did not finish)";
+      if (!c.survives) return names[i] + " does not survive (pip found no installable set)";
+      var n = leftCount(c);
+      return names[i] + " survives with " + plural(c.lines, "changed line", "changed lines") + " and leaves " +
+        (n === null ? "an unknown number of known OSV findings" : findingsWords(n));
+    }).join("; ") + ".";
   }
 
   // ---------- surgical report downloads (R8) ----------
@@ -360,17 +492,40 @@
     $("report-hint").textContent = REPORT_HINT;
   }
 
-  // Adds the link inside the card of the surgery the server stored last.
-  function reportAfterSurgery(title, c) {
-    if (!patientId()) return;
-    var p = el("p", "result-report");
-    var a = el("a", "btn btn-bone btn-small", "Download the autopsy report (includes this surgery)");
+  // P1-08: the link names the surgery the file holds. The server keeps only the last one.
+  function reportLabel(name) {
+    return "Download the autopsy report (includes the last rehearsed surgery: " + name + ")";
+  }
+
+  function reportLink(name, className) {
+    var p = el("p", className);
+    var a = el("a", "btn btn-bone btn-small", reportLabel(name));
     a.setAttribute("href", reportPath("md"));
     a.setAttribute("download", "");
     p.append(a);
-    c.node.append(p);
+    return p;
+  }
+
+  function noteStoredSurgery(name) {
     $("report-hint").textContent = "Includes the declared graph, conflicts with evidence, known OSV findings, " +
-      "unknowns and the last rehearsed surgery (" + title + "): its diff, the resolver verdict and OSV before vs after.";
+      "unknowns and the last rehearsed surgery (" + name + "): its diff, the resolver verdict and OSV before vs after.";
+  }
+
+  // After Operate: the link sits in the one card.
+  function reportAfterSurgery(name, c) {
+    if (!patientId()) return;
+    c.node.append(reportLink(name, "result-report"));
+    noteStoredSurgery(name);
+  }
+
+  // After Compare: one link under all the cards, naming the plan it holds and the ones it does not.
+  function reportAfterCompare(name, others) {
+    if (!patientId()) return null;
+    var box = reportLink(name, "result-report compare-report");
+    box.append(el("span", "hint compare-report-hint", "The server keeps only the last surgery it rehearsed, so the report holds " +
+      name + (others.length ? "; " + joinNames(others) + (others.length === 1 ? " is" : " are") + " not in it." : ".")));
+    noteStoredSurgery(name);
+    return box;
   }
 
   function monitor(cards, title) {
@@ -381,8 +536,23 @@
     }
   }
 
+  // ---------- after-state overlay on the graph (R7.7) ----------
+  // Only after Operate passes the resolver. Every new surgery, Clear the tray and a new
+  // patient take it off first. Compare shows none: one graph can hold one after-state,
+  // and drawing the last plan's would read as if Compare had chosen it.
+
+  function afterOff() {
+    if (PM.graph && PM.graph.clearAfter) PM.graph.clearAfter();
+  }
+
+  function afterOn(c, r, title) {
+    if (!c.survives || !PM.graph || !PM.graph.showAfter) return false;
+    return PM.graph.showAfter(r.body, title) === true;
+  }
+
   async function operate(title, ops) {
     var mine = ++seq;
+    afterOff();
     setBusy(true);
     status("In surgery: pip rehearses " + plural(ops.length, "operation", "operations") + " for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)\u2026");
     var r = await api("/operations", { method: "POST", body: JSON.stringify({ operations: ops }) });
@@ -396,30 +566,45 @@
     var r = await operate("Your plan", tray);
     if (!r) return;
     var c = card("Your plan", r);
-    if (r.ok) reportAfterSurgery("Your plan", c);
+    if (r.ok) reportAfterSurgery("your plan", c);
     show([c], false);
     monitor([c], "Your plan");
-    status(c.survives ? "The patient survives: constraints satisfied, runtime not tested." :
+    var overlaid = afterOn(c, r, "Your plan");
+    status(c.survives ? "The patient survives: constraints satisfied, runtime not tested." +
+      (overlaid ? " The slab shows the after state as a simulation; your manifest is unchanged." : "") :
+      c.inconclusive ? "The surgery was inconclusive: the resolver did not finish, so nothing is known about these constraints. Try Operate again in a minute." :
       r.ok ? "The patient dies on the table. Read the coroner\u2019s note, change the tray, then click Operate again." :
       failureText(r, "The surgery"));
   }
 
+  function planName(plan) { return "Plan " + plan.id; }
+
+  function conflictCount() {
+    var p = payload();
+    return p && Array.isArray(p.conflicts) ? p.conflicts.length : 0;
+  }
+
   async function compare() {
     if (busy || plans.length < 2) return;
+    var shown = plans.slice(0, MAX_PLANS);
     var cards = [];
     var lastStored = -1;
-    for (var i = 0; i < 2; i += 1) {
-      var r = await operate(plans[i].title, plans[i].operations);
+    for (var i = 0; i < shown.length; i += 1) {
+      var r = await operate(shown[i].title, shown[i].operations);
       if (!r) return;
-      cards.push(card(plans[i].title, r));
+      cards.push(card(shown[i].title, r));
       if (r.ok) lastStored = i;
       if (r.status === 429) break;
     }
-    if (lastStored >= 0) reportAfterSurgery(plans[lastStored].title, cards[lastStored]);
-    show(cards, true);
-    monitor(cards, "Plans A and B");
-    var verdicts = cards.map(function (c, i) { return "Plan " + plans[i].id + (c.survives ? " survives" : " does not survive"); });
-    status(verdicts.join("; ") + ". Constraint pass only; runtime not tested. Each card shows its diff and OSV counts.");
+    var names = cards.map(function (c, k) { return planName(shown[k]); });
+    var line = compareLine(names, cards, conflictCount());
+    var summary = el("p", "compare-summary", line);
+    var report = lastStored >= 0
+      ? reportAfterCompare(names[lastStored], names.filter(function (n, k) { return k !== lastStored && cards[k].ran; }))
+      : null;
+    show(cards, true, summary, report);
+    monitor(cards, joinNames(names));
+    status(line + " Constraint pass only; runtime not tested.");
   }
 
   async function suggest() {
@@ -465,12 +650,15 @@
       li.append(load);
       list.append(li);
     });
+    var ids = plans.slice(0, MAX_PLANS).map(function (p) { return p.id; });
+    if (ids.length >= 2) $("compare").textContent = ids.length === 2 ? "Compare " + ids[0] + " vs " + ids[1] : "Compare " + joinNames(ids);
     $("plans").hidden = plans.length < 2;
   }
 
   function reset() {
     seq += 1;
     busy = false;
+    afterOff();
     tray = [];
     reasons = Object.create(null);
     plans = [];
@@ -501,7 +689,8 @@
     $("tray-label").hidden = true;
     $("tray-notes").replaceChildren();
     PM.restoreMonitor();
-    status("The tray is empty again. The monitor shows the patient as uploaded.");
+    afterOff();
+    status("The tray is empty again. The monitor and the slab show the patient as uploaded.");
   });
   $("pin-version").addEventListener("change", renderTray);
   $("add-set-pin").addEventListener("click", function () {

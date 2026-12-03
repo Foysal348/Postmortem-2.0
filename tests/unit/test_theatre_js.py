@@ -54,6 +54,16 @@ DIES = {
                    "error": "ERROR: Cannot install requests==2.19.0 and urllib3==1.24.1\nHint: no wheel of markupsafe==1.0"},
     "osv_before": {"urllib3": {"version": "1.24.1", "dedup_count": 13}}, "osv_after": None, "notes": [],
 }
+INCONCLUSIVE = {
+    "verdict": "The surgery was inconclusive",
+    "honesty": "The resolver did not finish for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17): "
+               "nothing is known about these constraints",
+    "operations": [{"kind": "set_pin", "package": "urllib3", "new_spec": "==1.22"}],
+    "diff": [{"type": "removed", "text": "urllib3==1.24.1", "line": 9}, {"type": "added", "text": "urllib3==1.22", "line": 9}],
+    "resolution": {"ok": False, "inconclusive": True, "resolved": None, "label": "Inconclusive: the resolver did not finish",
+                   "error": "Inconclusive: pip could not reach the package index. pip says:\nERROR: Max retries exceeded"},
+    "osv_before": {"urllib3": {"version": "1.24.1", "dedup_count": 13}}, "osv_after": None, "notes": [],
+}
 PLANS = [
     {"id": "A", "title": "Plan A", "description": "lower urllib3", "operations": [{"kind": "set_pin", "package": "urllib3", "new_spec": "==1.23"}]},
     {"id": "B", "title": "Plan B", "description": "raise requests", "operations": [{"kind": "set_pin", "package": "requests", "new_spec": "==2.20.0"}]},
@@ -130,6 +140,7 @@ global.fetch = async (url, init) => {
   if (path === "/operations") {
     if (mode === "busy") return reply(429, { detail: "The operating theatre is occupied: wait a few seconds." });
     const pins = (body.operations || []).map((o) => o.package + (o.new_spec || "")).join(" ");
+    if (pins.includes("urllib3==1.22")) return reply(200, data.inconclusive);
     return reply(200, pins.includes("urllib3==1.24.1") ? data.dies : { ...data.survives, operations: body.operations });
   }
   return reply(404, {});
@@ -145,7 +156,8 @@ vm.runInThisContext(fs.readFileSync(jsDir + "/theatre.js", "utf8"), { filename: 
 
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
 const ev = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail }));
-const cards = () => byId["theatre-results"].children;
+const cards = () => byId["theatre-results"].children.filter((c) => c.tagName === "ARTICLE");
+const extras = () => byId["theatre-results"].children.filter((c) => c.tagName !== "ARTICLE").map((c) => ({ className: c.className, text: c.textContent }));
 const describe = (c) => ({
   className: c.className,
   verdict: (find(c, (n) => n.className === "verdict")[0] || {}).textContent,
@@ -188,12 +200,17 @@ const out = {};
 
   byId.compare.click(); await settle();
   out.compare = { cards: cards().length, className: byId["theatre-results"].className, cards2: cards().map(describe),
-                  monitor: log.filter((x) => x[0].endsWith("Monitor")).slice(-1)[0] };
+                  extras: extras(), monitor: log.filter((x) => x[0].endsWith("Monitor")).slice(-1)[0] };
 
   PostMortem.theatre.add({ kind: "set_pin", package: "urllib3", new_spec: "==1.24.1" });
   out.replaced = trayOps().filter((t) => t.includes("urllib3"));
   byId.operate.click(); await settle();
   out.dies = { card: describe(cards()[0]), monitor: log.filter((x) => x[0].endsWith("Monitor")).slice(-1)[0] };
+
+  PostMortem.theatre.add({ kind: "set_pin", package: "urllib3", new_spec: "==1.22" });
+  byId.operate.click(); await settle();
+  out.inconclusive = { card: describe(cards()[0]), monitor: log.filter((x) => x[0].endsWith("Monitor")).slice(-1)[0],
+                       status: byId["theatre-status"].textContent };
 
   mode = "busy"; byId.operate.click(); await settle(); mode = "ok";
   out.busy = { status: byId["theatre-status"].textContent, card: describe(cards()[0]) };
@@ -217,7 +234,7 @@ def run():
     if NODE is None:
         pytest.skip("Node.js is not installed")
     data = {"elements": _elements(), "plans": PLANS, "suggest": SUGGEST, "versions": VERSIONS, "survives": SURVIVES,
-            "dies": DIES, "payload": PAYLOAD, "requirements": REQUIREMENTS}
+            "dies": DIES, "inconclusive": INCONCLUSIVE, "payload": PAYLOAD, "requirements": REQUIREMENTS}
     done = subprocess.run([NODE, "-e", RUNNER, str(JS_DIR)], input=json.dumps(data),
                           capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
     assert done.returncode == 0, done.stderr
@@ -229,6 +246,7 @@ def test_operate_starts_disabled_with_an_empty_tray(run):
 
 
 def test_demo_plans_appear(run):
+    """The demo's candidate plans are listed for comparison. **Validates: Requirements 7.5**"""
     assert run["plans"] == {"hidden": False, "count": 2}
 
 
@@ -272,17 +290,19 @@ def test_operate_shows_verdict_honesty_exact_diff_osv_and_resolved(run):
     assert o["focusedHeading"] == "Your plan"
     assert o["monitor"][:2] == ["setMonitor", "survives"] and "runtime not tested" in o["monitor"][2]
     assert [op["package"] for op in o["sent"]["operations"]] == ["urllib3", "markupsafe", "itsdangerous"]
-    assert "Download the autopsy report (includes this surgery)" in c["text"]
+    assert "Download the autopsy report (includes the last rehearsed surgery: your plan)" in c["text"]
 
 
 def test_compare_runs_both_plans_side_by_side(run):
+    """Compare shows the candidate operations side by side. **Validates: Requirements 7.5**"""
     c = run["compare"]
     assert c["cards"] == 2 and c["className"] == "theatre-results compare"
     assert all("result-survives" in x["className"] for x in c["cards2"])
     assert c["monitor"][:2] == ["setMonitor", "survives"]
-    # Only the card of the last stored surgery (Plan B) offers the report link.
-    link = "Download the autopsy report (includes this surgery)"
-    assert [link in x["text"] for x in c["cards2"]] == [False, True]
+    # One report link under all the cards names the plan the server stored last (Plan B).
+    assert not any("Download the autopsy report" in x["text"] for x in c["cards2"])
+    assert [x["className"] for x in c["extras"]] == ["compare-summary", "result-report compare-report"]
+    assert c["extras"][1]["text"].startswith("Download the autopsy report (includes the last rehearsed surgery: Plan B)")
 
 
 def test_a_dying_patient_shows_pips_message_and_keeps_its_own_rhythm(run):
@@ -294,6 +314,21 @@ def test_a_dying_patient_shows_pips_message_and_keeps_its_own_rhythm(run):
     assert "Hint:" in c["coroner"]
     assert "not computed" in c["text"]
     assert run["dies"]["monitor"] == ["restoreMonitor"]
+
+
+def test_an_inconclusive_surgery_is_neutral_never_dies_never_survives(run):
+    """**Validates: Requirements 7.6**"""
+    i = run["inconclusive"]
+    c = i["card"]
+    assert "result-error" in c["className"]
+    assert "result-dies" not in c["className"] and "result-survives" not in c["className"]
+    assert c["verdict"].endswith("The surgery was inconclusive") and "\u2620" not in c["verdict"]
+    assert c["honesty"].endswith("nothing is known about these constraints")
+    assert "dies" not in c["text"] and "Coroner" not in c["text"]
+    assert "Max retries exceeded" in c["coroner"]
+    assert "the resolver did not finish" in c["text"] and "no installable set" not in c["text"]
+    assert i["monitor"] == ["restoreMonitor"]
+    assert i["status"].startswith("The surgery was inconclusive") and "dies" not in i["status"]
 
 
 def test_a_busy_theatre_shows_the_ghost_message(run):

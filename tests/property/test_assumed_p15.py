@@ -297,6 +297,8 @@ def test_p15_marking_healthy_node_assumed_raises(fields, source: Optional[str]):
 
     **Validates: Requirements 10.4**
     """
+    # A HEALTHY node carries no unknown_reason (R2.11), so the generated one is dropped here.
+    fields = {**fields, "unknown_reason": None}
     node = PackageNode(status=NodeStatus.HEALTHY, version_source=source, **fields)
     with pytest.raises(ValueError):
         node.version_source = "assumed-latest"

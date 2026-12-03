@@ -1,6 +1,6 @@
 """Unit tests for app/graph.py force_remove (R6.1-R6.3). No network."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import networkx as nx
 import pytest
@@ -23,7 +23,7 @@ from app.models import (
     ParsedRequirement,
 )
 
-_NOW = datetime(2026, 11, 23)
+_NOW = datetime(2026, 11, 23, tzinfo=timezone.utc)
 
 
 def req(name: str, spec: str) -> ParsedRequirement:

@@ -11,7 +11,7 @@ Graphs are built directly as DeclaredGraph instances (no network). They include
 cycles and self-loops, a random subset of roots, and random node statuses.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import networkx as nx
 from hypothesis import given, settings
@@ -20,7 +20,7 @@ from hypothesis import strategies as st
 from app.graph import DeclaredGraph, force_remove
 from app.models import DependencyEdge, Evidence, EvidenceSource, NodeStatus, PackageNode
 
-_NOW = datetime(2026, 11, 23)
+_NOW = datetime(2026, 11, 23, tzinfo=timezone.utc)
 _NAMES = [f"pkg-{i}" for i in range(12)]
 
 

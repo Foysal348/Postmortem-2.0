@@ -16,9 +16,16 @@ Isolation (tech.md Security):
   --index-url, --isolated (pip ignores environment variables and user config).
 - shell=False, stdin closed, a cleared environment (only the variables Windows needs to
   start Python and open sockets, plus proxy settings), and a hard timeout (60 s). The
-  temp dir is deleted afterwards. At most two resolver runs at a time.
+  temp dir is deleted afterwards. The effective limit is one resolver run at a time:
+  the app's resolver_slot (app/main.py) admits one /operations run and answers 429 to
+  the next, and this module's semaphore (two slots) is only a backstop for other callers.
 - This is a separate process, not a sandbox: it can reach the network like the app.
   Strong isolation needs a container; see design.md.
+
+Inconclusive (R7.6): a timeout, a resolver that could not start, a refused requirement,
+a clean exit without a readable report, or a failed pip run whose output shows a network
+or index error means nothing is known about the constraints. Such a result has
+inconclusive=True, carries no sdist hint and is never remembered.
 
 pip evaluates environment markers for the machine running it, not for the target
 (its report says which). The result's `environment` states both, so nobody mistakes
@@ -55,6 +62,7 @@ TARGET = {
 TARGET_LABEL = "CPython 3.12, manylinux2014_x86_64 (binary wheels only)"
 OK_LABEL = "Constraints satisfied - runtime not tested"
 FAIL_LABEL = f"No installable set of wheels found for {TARGET_LABEL}"
+INCONCLUSIVE_LABEL = f"Inconclusive: the resolver did not finish for {TARGET_LABEL}"
 MAX_ERROR_CHARS = 3000
 MAX_REPORTS_KEPT = 50
 REPORTS_DIR = Path(tempfile.gettempdir()) / "postmortem-reports"
@@ -66,6 +74,7 @@ PIP_CACHE_DIR = Path(tempfile.gettempdir()) / "postmortem-pip-cache"
 PASSTHROUGH_ENV = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
                    "https_proxy", "http_proxy", "no_proxy")
 
+# Backstop only: app/main.py's resolver_slot already admits one run at a time.
 _slots = threading.BoundedSemaphore(2)
 
 Runner = Callable[[list[str], dict[str, str], str, int], subprocess.CompletedProcess]
@@ -139,14 +148,36 @@ def _run_pip(args: list[str], env: dict[str, str], cwd: str, timeout: int) -> su
 
 _LINE_REF = re.compile(r"-r \S*?requirements\.txt \(line (\d+)\)")
 _NO_MATCH = re.compile(r"No matching distribution found for (\S+)")
+# pip output that means the index could not be reached or answered with a server
+# error, so "no matching distribution" says nothing about the package (R7.6).
+_NETWORK_FAILURE = re.compile(
+    r"Could not fetch URL|Max retries exceeded|NewConnectionError|ConnectionError|ConnectTimeout"
+    r"|ReadTimeout|Read timed out|Temporary failure in name resolution|Name or service not known"
+    r"|getaddrinfo failed|SSLError"
+    r"|HTTP error 5\d\d|\b5\d\d Server Error|status(?: code)?:? 5\d\d",
+    re.IGNORECASE,
+)
+NETWORK_PREFIX = ("Inconclusive: pip could not reach the package index or it answered with a server "
+                  "error, so the resolver did not finish. Try again later. pip says:")
 
 
-def conflict_message(stderr: str, stdout: str, lines: list[str], tmp: str) -> str:
+def network_failure(stderr: str, stdout: str) -> bool:
+    """True if pip's output shows a network or index failure."""
+    return bool(_NETWORK_FAILURE.search((stdout or "") + "\n" + (stderr or "")))
+
+
+def conflict_message(stderr: str, stdout: str, lines: list[str], tmp: str, hint: Optional[bool] = None) -> str:
     """
     The resolver's own explanation (R7.3): its ERROR lines plus the "conflict is caused
     by" block, with references to the temp requirement file replaced by the line itself
     and temp paths removed.
+
+    The "no wheel" hint is added only when the evidence supports it: pip said "No
+    matching distribution found" and its output shows no network or index failure
+    (`hint=None` decides that here; True/False forces it).
     """
+    if hint is None:
+        hint = not network_failure(stderr, stdout)
     text = (stdout or "") + "\n" + (stderr or "")
 
     def by_line(m: re.Match) -> str:
@@ -168,12 +199,13 @@ def conflict_message(stderr: str, stdout: str, lines: list[str], tmp: str) -> st
             keep.append("    " + line.strip())
         elif block and not line.strip():
             block = False
-    missing = sorted(set(_NO_MATCH.findall(text)))
+    missing = sorted(set(_NO_MATCH.findall(text))) if hint else []
     for spec in missing:
         keep.append(
-            f"Hint: no wheel of {spec} exists for {TARGET_LABEL}; it is sdist-only or built for "
-            "older Pythons. Building from source is not allowed here. Remove the pin, or set a "
-            "version that has a wheel (pip lists the candidates above)."
+            f"Hint: no wheel of {spec} for {TARGET_LABEL} was found on the index: that version "
+            "may have only an sdist, wheels for other Pythons or platforms, or not exist. Building "
+            "from source is not allowed here. Remove the pin, or set a version that has a wheel "
+            "(pip lists the candidates above)."
         )
     message = "\n".join(keep) or (stderr or "").strip()[-MAX_ERROR_CHARS:] or "pip failed without a message"
     return message[:MAX_ERROR_CHARS]
@@ -206,9 +238,10 @@ def _keep_report(report_file: Path) -> Optional[str]:
         return None
 
 
-def _fail(error: str, report: Optional[dict] = None) -> ResolutionResult:
+def _fail(error: str, report: Optional[dict] = None, inconclusive: bool = False) -> ResolutionResult:
     return ResolutionResult(ok=False, resolved=None, error=error, environment=_environment(report),
-                            raw_report_path=None, label=FAIL_LABEL)
+                            raw_report_path=None, label=INCONCLUSIVE_LABEL if inconclusive else FAIL_LABEL,
+                            inconclusive=inconclusive)
 
 
 # --- the resolver ------------------------------------------------------------------
@@ -220,7 +253,8 @@ def resolve(requirements: list[ParsedRequirement], timeout: int = TIMEOUT_SECOND
     try:
         lines = requirement_lines(requirements)
     except UnsafeRequirement as exc:
-        return _fail(str(exc))
+        # pip never ran, so nothing is known about the constraints.
+        return _fail(str(exc), inconclusive=True)
     if not lines:
         return _fail("There are no requirements to resolve")
 
@@ -233,9 +267,10 @@ def resolve(requirements: list[ParsedRequirement], timeout: int = TIMEOUT_SECOND
         try:
             proc = run(args, clean_environment(), tmp, timeout)
         except subprocess.TimeoutExpired:
-            return _fail(f"The resolver ran past {timeout} s and was stopped. PyPI may be slow; try again.")
+            return _fail(f"The resolver ran past {timeout} s and was stopped. PyPI may be slow; try again.",
+                         inconclusive=True)
         except OSError as exc:
-            return _fail(f"The resolver could not start: {exc.__class__.__name__}")
+            return _fail(f"The resolver could not start: {exc.__class__.__name__}", inconclusive=True)
 
         report = None
         if report_file.exists():
@@ -245,6 +280,15 @@ def resolve(requirements: list[ParsedRequirement], timeout: int = TIMEOUT_SECOND
                 report = None
 
         if proc.returncode != 0 or not isinstance(report, dict):
+            # Retry warnings on a run that still succeeded do not count: only a failed
+            # run with network or index errors in its output is inconclusive.
+            if network_failure(proc.stderr, proc.stdout):
+                message = conflict_message(proc.stderr, proc.stdout, lines, tmp, hint=False)
+                return _fail((NETWORK_PREFIX + "\n" + message)[:MAX_ERROR_CHARS], report, inconclusive=True)
+            if proc.returncode == 0:
+                # pip exited cleanly but wrote no readable report: no evidence either way.
+                return _fail("The resolver finished without a readable report, so its outcome is unknown. "
+                             "Try again.", inconclusive=True)
             return _fail(conflict_message(proc.stderr, proc.stdout, lines, tmp), report)
 
         resolved: dict[str, str] = {}
@@ -268,8 +312,8 @@ async def run_resolver(requirements: list[ParsedRequirement], timeout: int = TIM
     """
     Run the resolver in a worker thread (any event loop works). Successful and conflict
     outcomes for the same requirement lines are remembered for an hour in this process,
-    so comparing candidate operations does not repeat identical pip runs. Timeouts and
-    start failures are not remembered.
+    so comparing candidate operations does not repeat identical pip runs. Inconclusive
+    results (timeouts, start failures, network or index errors) are never remembered.
     """
     import asyncio
 
@@ -283,8 +327,7 @@ async def run_resolver(requirements: list[ParsedRequirement], timeout: int = TIM
             if hit and time.monotonic() - hit[0] < MEMO_SECONDS:
                 return hit[1]
     result = await asyncio.to_thread(resolve, requirements, timeout, runner)
-    transient = (result.error or "").startswith(("The resolver ran past", "The resolver could not start"))
-    if key is not None and runner is None and not transient:
+    if key is not None and runner is None and not result.inconclusive:
         with _memo_lock:
             _memo[key] = (time.monotonic(), result)
             while len(_memo) > MEMO_SIZE:

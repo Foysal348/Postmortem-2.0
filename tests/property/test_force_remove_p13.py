@@ -15,7 +15,7 @@ P itself counts: an Unknown P has unknown dependencies, so its subtree is unknow
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import networkx as nx
 from hypothesis import given, settings, strategies as st
@@ -24,7 +24,7 @@ from app.graph import DeclaredGraph, force_remove
 from app.models import DependencyEdge, Evidence, EvidenceSource, NodeStatus, PackageNode
 
 POOL = [f"pkg-{c}" for c in "abcdefghijkl"]  # already canonical (PEP 503)
-_NOW = datetime(2026, 1, 1)
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 _EVIDENCE = Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/pypi/x/1.0/json", fetched_at=_NOW)
 
 # UNKNOWN is drawn about half the time; the other statuses share the rest.

@@ -77,12 +77,12 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from packaging.utils import canonicalize_name
 from pydantic import BaseModel, Field
-from starlette.datastructures import UploadFile
+from starlette.datastructures import MutableHeaders, UploadFile
 
 from app.cache import Cache, get_cache
 from app.graph import (
@@ -124,6 +124,12 @@ MAX_MANIFEST_BYTES = 64 * 1024  # R1.3; enforced exactly by validate_manifest
 MAX_MULTIPART_BODY_BYTES = MAX_MANIFEST_BYTES + 16 * 1024  # boundary + headers slack
 MAX_JSON_BODY_BYTES = MAX_MANIFEST_BYTES * 6 + 1024  # worst-case JSON escaping (\uXXXX)
 MAX_PATIENTS = 200  # oldest patients are evicted beyond this (memory bound)
+# R11.3: cold analyses fan out to hundreds of PyPI/OSV requests and tens of MB.
+UPLOADS_PER_MINUTE = 10  # per client address, POST /api/patients and /api/patients/sample
+ANALYSIS_CONCURRENCY = 2  # cold analyses running at once, whole app
+ANALYSIS_WAIT_SECONDS = 15.0  # how long a cold analysis waits for a slot before 429
+ANALYSIS_RETRY_AFTER_SECONDS = 5
+ANALYSIS_BUSY = "Two autopsies are already underway; try again in a few seconds."
 
 SAMPLE_NAME = "legacy_flask_requests"
 SAMPLE_PATH = Path(__file__).resolve().parent.parent / "samples" / f"{SAMPLE_NAME}.txt"
@@ -136,6 +142,7 @@ LEGEND_SECTIONS = [
     ("edges", "Vessels"),
     ("ecg", "Heart monitor"),
     ("surgery", "Force remove (what-if)"),
+    ("after", "After the surgery (simulation)"),
 ]
 
 TARGET_ENV_LABEL = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
@@ -244,6 +251,7 @@ def _apply_osv_status(node: PackageNode, pv: Optional[PackageVulns]) -> None:
     if node.status not in (NodeStatus.HEALTHY, NodeStatus.UNPINNED_OK):
         return  # UNKNOWN and CONFLICT are kept; VULNERABLE cannot occur yet
     if pv is None or pv.is_unknown:
+        # Status first: PackageNode refuses an unknown_reason on a HEALTHY node (R2.11).
         node.status = NodeStatus.UNKNOWN
         node.unknown_reason = f"Vulnerability status unknown: {_osv_reason(pv)}"
     elif pv.findings:
@@ -347,10 +355,23 @@ async def analyse(
 
 
 async def _ensure_analysis(app: FastAPI, patient: Patient) -> Analysis:
+    """
+    The memoized analysis of a patient. Only cold work takes a slot of the app-wide
+    analysis semaphore (R11.3); a memoized patient never waits. If no slot frees up
+    within app.state.analysis_wait_seconds, the request gets a 429 with Retry-After.
+    """
     if patient.analysis is None:
         async with patient.lock:
             if patient.analysis is None:
-                patient.analysis = await analyse(patient.validation, _cache(app), _client(app))
+                gate: asyncio.Semaphore = app.state.analysis_gate
+                try:
+                    await asyncio.wait_for(gate.acquire(), app.state.analysis_wait_seconds)
+                except asyncio.TimeoutError:
+                    raise _too_many(ANALYSIS_BUSY, ANALYSIS_RETRY_AFTER_SECONDS)
+                try:
+                    patient.analysis = await analyse(patient.validation, _cache(app), _client(app))
+                finally:
+                    gate.release()
     return patient.analysis
 
 
@@ -660,6 +681,44 @@ def _get_patient(app: FastAPI, patient_id: str) -> Patient:
     return patient
 
 
+def client_address(request: Request) -> str:
+    """
+    The client address every per-address limit keys on (R11.1).
+
+    Assumes exactly one trusted proxy in front of the app (Render). That proxy appends
+    the address it saw to X-Forwarded-For, so the RIGHT-MOST entry is the one the
+    client cannot set; everything to its left is whatever the client sent. uvicorn
+    runs with --proxy-headers --forwarded-allow-ips "*" (render.yaml, Dockerfile) and
+    then reports the LEFTMOST entry as request.client, so request.client is not used
+    while the header is present. Those flags stay: without them request.client would
+    be the proxy for every visitor. Without the header (local runs, tests) the socket
+    peer is used.
+    """
+    entries = [
+        part.strip()
+        for value in request.headers.getlist("x-forwarded-for")
+        for part in value.split(",")
+    ]
+    entries = [e for e in entries if e]
+    if entries:
+        return entries[-1][:100]
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _check_upload_limit(request: Request) -> None:
+    """R11.3: per-address limit on creating patients (upload and demo sample)."""
+    limiter: RateLimiter = request.app.state.uploads_limiter
+    wait = limiter.retry_after(client_address(request))
+    if wait is not None:
+        raise _too_many(
+            f"Easy, doctor: {limiter.limit} patients from your address in the last minute and the "
+            f"slab needs to cool. Wait {int(wait + 0.999)} s, then try again.",
+            wait,
+        )
+
+
 # --- routes ---------------------------------------------------------------------
 
 router = APIRouter()
@@ -689,6 +748,12 @@ async def index_page(request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> FileResponse:
+    """Browsers ask for /favicon.ico whatever the page links; answer with the SVG icon, not a 404."""
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 @router.get("/api")
 async def api_index() -> dict[str, Any]:
     """JSON index of the API (served at GET / until task 12.2)."""
@@ -713,6 +778,7 @@ async def api_index() -> dict[str, Any]:
 
 @router.post("/api/patients")
 async def create_patient(request: Request) -> JSONResponse:
+    _check_upload_limit(request)  # before the body is read
     try:
         text = await _manifest_text(request)
     except _UploadError as exc:
@@ -722,6 +788,7 @@ async def create_patient(request: Request) -> JSONResponse:
 
 @router.post("/api/patients/sample")
 async def create_sample_patient(request: Request) -> JSONResponse:
+    _check_upload_limit(request)
     text = SAMPLE_PATH.read_text(encoding="utf-8")
     return _create_patient(request.app, text, extra={"sample": SAMPLE_NAME})
 
@@ -751,6 +818,8 @@ async def force_remove_route(
 MAX_OPERATIONS = 10
 MAX_OPERATIONS_BODY_BYTES = 8 * 1024
 OPERATIONS_PER_MINUTE = 6  # per client address; each one may start a pip dry-run
+RESOLVER_RUNS_PER_MINUTE = 20  # whole app, all addresses together (R11.2)
+GLOBAL_KEY = "*"  # the one shared key of the global resolver limiter
 RATE_WINDOW_SECONDS = 60.0
 THEATRE_BUSY = (
     "The operating theatre is occupied: another surgery (a pip dry-run) is running. "
@@ -760,9 +829,8 @@ THEATRE_BUSY = (
 
 class RateLimiter:
     """
-    Sliding-window limit per client address, in memory (one process). Behind a proxy
-    such as Render, run uvicorn with --proxy-headers --forwarded-allow-ips so
-    request.client is the visitor, not the proxy.
+    Sliding-window limit per key (a client address from client_address(), or one
+    shared key for a global cap), in memory (one process).
     """
 
     def __init__(self, limit: int, window: float = RATE_WINDOW_SECONDS, clock: Callable[[], float] = time.monotonic,
@@ -789,9 +857,22 @@ def _too_many(detail: str, seconds: float) -> HTTPException:
     return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(int(seconds + 0.999))})
 SURVIVES = "The patient survives"
 DOES_NOT_SURVIVE = "The patient dies on the table"
+INCONCLUSIVE = "The surgery was inconclusive"
 # Always shown with the verdict (principle 2: a constraint pass is not "the app runs").
 HONESTY_OK = OK_LABEL
 HONESTY_FAIL = f"Constraints not satisfied for {TARGET_LABEL} - runtime not tested"
+# R7.6: a run that did not finish is no verdict on the constraints at all.
+HONESTY_INCONCLUSIVE = ("The resolver did not finish for CPython 3.12, Linux x86_64 (manylinux2014 / "
+                        "glibc 2.17): nothing is known about these constraints")
+
+
+def _verdict(resolution: ResolutionResult) -> tuple[str, str]:
+    """(verdict, honesty line) for a resolver outcome; inconclusive is never "dies"."""
+    if resolution.ok:
+        return SURVIVES, HONESTY_OK
+    if resolution.inconclusive:
+        return INCONCLUSIVE, HONESTY_INCONCLUSIVE
+    return DOES_NOT_SURVIVE, HONESTY_FAIL
 
 
 def _osv_counts(pv: Optional[PackageVulns], version: Optional[str]) -> dict[str, Any]:
@@ -827,8 +908,7 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
     up to three candidates by calling this once per candidate (R7.5).
     """
     patient = _get_patient(request.app, patient_id)
-    client = request.client.host if request.client else "unknown"
-    wait = request.app.state.operations_limiter.retry_after(client)
+    wait = request.app.state.operations_limiter.retry_after(client_address(request))
     if wait is not None:
         limit = request.app.state.operations_limiter.limit
         raise _too_many(
@@ -865,6 +945,17 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
     slot: asyncio.Lock = request.app.state.resolver_slot
     if slot.locked():
         raise _too_many(THEATRE_BUSY, 5)
+    # R11.2: the global cap counts only runs that really start (checked after the
+    # per-address limit and the busy check; no await between here and the acquire).
+    resolver_limiter: RateLimiter = request.app.state.resolver_limiter
+    wait = resolver_limiter.retry_after(GLOBAL_KEY)
+    if wait is not None:
+        raise _too_many(
+            f"The theatre is exhausted: {resolver_limiter.limit} surgeries from all visitors in the "
+            f"last minute, and the ghosts need to rest. Wait {int(wait + 0.999)} s, then click "
+            "Operate again.",
+            wait,
+        )
     async with slot:
         resolver_started = time.perf_counter()
         resolution = await request.app.state.resolver(edited.requirements)
@@ -881,7 +972,8 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
         osv_after = {name: _osv_counts(after.per_package.get((name, version)), version)
                      for name, version in resolution.resolved.items()}
 
-    diff = compute_diff(patient.text, edited.text)
+    diff = compute_diff(patient.text, edited)  # from the edit's origin mapping (P7)
+    verdict, honesty = _verdict(resolution)
     response = {
         "patient_id": patient.id,
         "operations": [op.model_dump() for op in operations],
@@ -892,10 +984,10 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
             {**d.model_dump(), "line": d.new_line if d.type == "added" else d.old_line}
             for d in diff
         ],
-        "unified_diff": unified_diff(patient.text, edited.text),
+        "unified_diff": unified_diff(patient.text, edited),
         "resolution": resolution.model_dump(mode="json"),
-        "verdict": SURVIVES if resolution.ok else DOES_NOT_SURVIVE,
-        "honesty": HONESTY_OK if resolution.ok else HONESTY_FAIL,
+        "verdict": verdict,
+        "honesty": honesty,
         "osv_before": osv_before,
         "osv_after": osv_after,
         "force_remove": impacts,
@@ -904,7 +996,10 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
             "total_seconds": round(time.perf_counter() - started, 2),
         },
     }
-    # Only a 200 reaches this point; every refusal above raised before it.
+    # Only a 200 reaches this point; every refusal above raised before it. An
+    # inconclusive run is stored too, with its own verdict and resolution.inconclusive,
+    # so the report names the surgery the user last ran and says nothing is known,
+    # instead of silently showing an older verdict as if it were current (R7.6, R8).
     stored = copy.deepcopy(response)
     stored["resolution"]["raw_report_path"] = None  # a server temp file, never reported
     patient.last_surgery = stored
@@ -1004,18 +1099,71 @@ async def report_json_route(patient_id: str, request: Request) -> Response:
 
 Resolver = Callable[[list[ParsedRequirement]], Awaitable[ResolutionResult]]
 
+# R11.5. The page loads only its own scripts and styles plus the Google Fonts CSS and
+# font files. The <script type="application/json"> data block is never executed, so
+# script-src 'self' allows it. Cytoscape inserts one <style> element with exactly
+# ".__________cytoscape_container { position: relative; }"; its sha256 is allowed so
+# the browser does not report a violation (app.css already sets position: relative on
+# the graph container, so nothing breaks either way). No 'unsafe-inline'.
+# The FastAPI /docs and /redoc pages load CDN scripts and do not render under it.
+CYTOSCAPE_STYLE_HASH = "'sha256-pgvDUBa4IjFA2yuSJ2cqcyxmNYJMborsd0ORcRv9vw8='"
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    f"style-src 'self' https://fonts.googleapis.com {CYTOSCAPE_STYLE_HASH}; "
+    "font-src https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware: adds SECURITY_HEADERS to every HTTP response (R11.5),
+    including static files, 404s and 429s, without buffering the body. (An unhandled
+    exception's plain 500 is produced by Starlette's outermost ServerErrorMiddleware.)"""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    if name not in headers:
+                        headers[name] = value
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
 
 def create_app(
     cache: Optional[Cache] = None,
     http_client: Optional[httpx.AsyncClient] = None,
     resolver: Optional[Resolver] = None,
     operations_per_minute: int = OPERATIONS_PER_MINUTE,
+    resolver_runs_per_minute: int = RESOLVER_RUNS_PER_MINUTE,
+    uploads_per_minute: int = UPLOADS_PER_MINUTE,
+    analysis_concurrency: int = ANALYSIS_CONCURRENCY,
+    analysis_wait_seconds: float = ANALYSIS_WAIT_SECONDS,
 ) -> FastAPI:
     """
     Build the FastAPI app. Tests pass an in-memory Cache and an httpx client on a
     MockTransport; at runtime both are created here / in the lifespan. A client passed
     in is owned by the caller and is not closed on shutdown. Tests pass a fake
-    `resolver` instead of running pip.
+    `resolver` instead of running pip, and smaller limits (R11.1-R11.3).
     """
 
     @asynccontextmanager
@@ -1043,6 +1191,11 @@ def create_app(
     app.state.resolver = resolver or run_resolver
     app.state.resolver_slot = asyncio.Lock()
     app.state.operations_limiter = RateLimiter(operations_per_minute)
+    app.state.resolver_limiter = RateLimiter(resolver_runs_per_minute)
+    app.state.uploads_limiter = RateLimiter(uploads_per_minute)
+    app.state.analysis_gate = asyncio.Semaphore(analysis_concurrency)
+    app.state.analysis_wait_seconds = analysis_wait_seconds
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

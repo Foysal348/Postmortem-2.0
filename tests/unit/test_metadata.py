@@ -21,6 +21,7 @@ No live network calls; all HTTP is mocked.
 import io
 import json
 import zipfile
+from contextlib import asynccontextmanager
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -31,6 +32,18 @@ from packaging.version import Version
 from app.cache import Cache
 from app.metadata import recover_metadata
 from app.models import EvidenceSource, ParsedRequirement
+
+
+def _stream_from(mock_get):
+    """client.stream("GET", url) for the mocked clients below: the same answers as
+    mock_get, as real httpx responses (wheel downloads are streamed with a cap)."""
+
+    @asynccontextmanager
+    async def stream(method, url):
+        answer = mock_get(url)
+        yield httpx.Response(answer.status_code, content=answer.content, request=httpx.Request(method, url))
+
+    return stream
 
 
 # Fixture: in-memory cache
@@ -263,6 +276,7 @@ class TestStage1PyPIJSON:
                 return MagicMock(status_code=200, json=lambda: pypi_response_latest)
 
         mock_client.get = AsyncMock(side_effect=mock_get)
+        mock_client.stream = _stream_from(mock_get)  # wheel downloads are streamed (R11.4)
 
         result = await recover_metadata(req, cache, mock_client)
 
@@ -318,6 +332,7 @@ class TestStage1PyPIJSON:
                 return MagicMock(status_code=200, content=wheel_bytes)
 
         mock_client.get = AsyncMock(side_effect=mock_get)
+        mock_client.stream = _stream_from(mock_get)  # wheel downloads are streamed (R11.4)
 
         result = await recover_metadata(req, cache, mock_client)
 
@@ -468,6 +483,7 @@ class TestStage2WheelMetadata:
                 return MagicMock(status_code=200, content=wheel_bytes)
 
         mock_client.get = AsyncMock(side_effect=mock_get)
+        mock_client.stream = _stream_from(mock_get)  # wheel downloads are streamed (R11.4)
 
         result = await recover_metadata(req, cache, mock_client)
 
@@ -695,6 +711,7 @@ class TestEvidenceTracking:
                 return MagicMock(status_code=200, content=wheel_bytes)
 
         mock_client.get = AsyncMock(side_effect=mock_get)
+        mock_client.stream = _stream_from(mock_get)  # wheel downloads are streamed (R11.4)
 
         result = await recover_metadata(req, cache, mock_client)
 

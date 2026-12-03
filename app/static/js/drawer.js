@@ -10,12 +10,20 @@
  * PyPI Simple API evidence, and a conflict on an Assumed version says pip may pick
  * another version.
  *
- * The drawer is a non-modal dialog: focus moves to its title on open; Esc or the
+ * Evidence comes first (status, conflicts, OSV records, edges, metadata) and the
+ * actions (Force remove, Prepare an operation, Go to the operating theatre) last. For
+ * a conflict the lede points to the cure (Set pin here, or Suggest a cure in the
+ * theatre); Force remove is a what-if for the blast radius, not a cure.
+ *
+ * On wide screens the drawer is a non-modal dialog. Below 900 px it covers the page,
+ * so it becomes modal (P2-13): aria-modal="true", the rest of the page is inert, and
+ * Tab stays inside it. Either way focus moves to its title on open, and Esc or the
  * close button closes it and returns focus to the button that opened it.
  *
  * "Force remove (hypothetical)" calls POST /api/patients/{id}/force-remove and hands
  * the response to window.PostMortem.graph.applySurgery. Nothing changes on the server
- * or in the manifest; "Restore" clears the what-if view.
+ * or in the manifest; "Restore" clears the what-if view, and so does the after-state
+ * overlay of a rehearsed surgery ("postmortem:after-shown" from graph.js).
  *
  * Security: every string here is untrusted (upload, PyPI, OSV). Text goes in with
  * textContent / Element.append(string) only. Only https: URLs become links, and
@@ -40,8 +48,8 @@
     "none": "the record gives no usable severity"
   };
   var LEDE = {
-    "conflict": "A torn artery runs through this organ. Read the conflict below, then click \u201c" +
-      FORCE_LABEL + "\u201d to see who would bleed.",
+    "conflict": "A torn artery runs through this organ. Read the evidence below; to cure it, choose " +
+      "Set pin at the end of this drawer, or Suggest a cure in the operating theatre.",
     "vulnerable": "Infected: known OSV records match this exact version. Read them below; a known " +
       "finding is not proof of exploitability.",
     "vulnerable-unknown-severity": "Infected, but the records give no severity, so it is never ranked " +
@@ -66,6 +74,13 @@
   var forceSeq = 0;          // bumps on every new request and every cancel: stale answers are ignored
   var forceAbort = null;
   var FORCE_TIMEOUT_MS = 60000;
+
+  // Below 900 px the drawer covers the page and becomes modal (P2-13).
+  var narrowQuery = window.matchMedia ? window.matchMedia("(max-width: 899.98px)") : null;
+  var FOCUSABLE = "a[href], button:not([disabled]), select:not([disabled]), input:not([disabled]), " +
+    "textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])";
+  var modal = false;
+  var inerted = [];
 
   function $(id) { return document.getElementById(id); }
   function quoted(label) { return "\u201c" + label + "\u201d"; }
@@ -230,8 +245,9 @@
       s.append(card);
     });
     s.append(line("ev-note", id === conflicts[0].required
-      ? "Next: loosen this pin or change the requirer's version, then upload the edited manifest."
-      : "Next: change this package's version or the pin it disagrees with, then upload the edited manifest."));
+      ? "Next: Set pin below to a version inside the range, or raise the requirer, then Operate in the theatre."
+      : "Next: Set pin below to a release of this package that accepts the pin, or move the pin it " +
+        "disagrees with, then Operate in the theatre."));
     return s;
   }
 
@@ -314,6 +330,52 @@
     return s;
   }
 
+  // ---------- modal on narrow screens ----------
+
+  function isNarrow() { return Boolean(narrowQuery && narrowQuery.matches); }
+
+  // Modal: aria-modal="true" and every other child of <body> inert (the live region
+  // stays live so announcements still reach screen readers). Non-modal undoes it.
+  function setModal(on) {
+    var drawer = $("drawer");
+    modal = on;
+    drawer.setAttribute("aria-modal", on ? "true" : "false");
+    inerted.forEach(function (n) { n.removeAttribute("inert"); });
+    inerted = [];
+    if (!on || !document.body || !document.body.children) return;
+    Array.prototype.forEach.call(document.body.children, function (n) {
+      if (n === drawer || n.id === "announcer" || n.getAttribute("inert") !== null) return;
+      n.setAttribute("inert", "");
+      inerted.push(n);
+    });
+  }
+
+  function focusables() {
+    var drawer = $("drawer");
+    if (!drawer.querySelectorAll) return [];
+    return Array.prototype.filter.call(drawer.querySelectorAll(FOCUSABLE), function (n) {
+      return !n.hidden && !n.disabled && (!n.getClientRects || n.getClientRects().length > 0);
+    });
+  }
+
+  // Tab and Shift+Tab wrap inside the drawer (for browsers without inert, too).
+  function trapTab(e) {
+    var list = focusables();
+    var drawer = $("drawer");
+    var active = document.activeElement;
+    var inside = Boolean(active && drawer.contains(active));
+    if (!list.length) { e.preventDefault(); $("drawer-title").focus(); return; }
+    var first = list[0];
+    var last = list[list.length - 1];
+    if (e.shiftKey && (!inside || active === first || active === $("drawer-title"))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (!inside || active === last)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   // ---------- open / close ----------
 
   function render(node, cur, section) {
@@ -381,6 +443,7 @@
     resetForceButton();
     $("drawer").hidden = false;
     $("drawer").scrollTop = 0;
+    setModal(isNarrow());
     $("drawer-title").focus();
   }
 
@@ -388,6 +451,7 @@
     var drawer = $("drawer");
     if (drawer.hidden) return;
     drawer.hidden = true;
+    setModal(false);   // before focus moves back: an inert opener cannot take focus
     var target = opener;
     opener = null;
     openId = null;
@@ -521,13 +585,28 @@
   $("drawer-close").addEventListener("click", function () { closeDrawer(); });
   $("force-remove").addEventListener("click", forceRemove);
   $("surgery-restore").addEventListener("click", function () { restore(); });
+  // The cure lives in the theatre: close the drawer, then take the user there.
+  $("drawer-go-theatre").addEventListener("click", function () {
+    closeDrawer(false);
+    if (PM.goToTheatre) PM.goToTheatre();
+  });
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !$("drawer").hidden) {
       e.preventDefault();
       closeDrawer();
+    } else if (e.key === "Tab" && modal && !$("drawer").hidden) {
+      trapTab(e);
     }
   });
+  // Without inert support, focus that lands behind a modal drawer is pulled back in.
+  document.addEventListener("focusin", function (e) {
+    if (modal && !$("drawer").hidden && e.target && !$("drawer").contains(e.target)) $("drawer-title").focus();
+  });
+  // Rotating a phone or resizing across 900 px switches the mode of an open drawer.
+  if (narrowQuery && narrowQuery.addEventListener) {
+    narrowQuery.addEventListener("change", function () { if (!$("drawer").hidden) setModal(isNarrow()); });
+  }
 
   document.addEventListener("postmortem:organ-open", function (evt) {
     var d = evt.detail || {};
@@ -544,4 +623,7 @@
   }
   document.addEventListener("postmortem:patient-loaded", forget);
   document.addEventListener("postmortem:patient-cleared", forget);
+  // The after-state overlay of a rehearsed surgery (graph.js, R7.7) replaces any
+  // what-if view: the two banners and their marks are never shown together.
+  document.addEventListener("postmortem:after-shown", function () { restore(true); });
 })();

@@ -1,7 +1,8 @@
 /*
  * Mirror of the rules in app/visual.py: node_kind, node_marker, node_assumed, node_classes,
- * worst_severity, node_breath_ms, node_urgent,
- * edge_kind, edge_classes, ecg_state and the force-remove (surgery) helpers.
+ * worst_severity, severity_text, node_breath_ms, node_urgent,
+ * edge_kind, edge_classes, ecg_state, the force-remove (surgery) helpers and the
+ * after-state overlay helpers (after_version, after_node_kind, after_edge_kind, R7.7).
  * Rules only. Class names and labels always
  * come from the VISUAL_LANGUAGE table passed in (embedded in the page as
  * #visual-language), never typed here.
@@ -102,6 +103,15 @@
     return null;
   }
 
+  // Worst known severity as text for labels (R9.4): "HIGH", or "severity unknown" when
+  // the node has findings but none gives a known severity, or null without findings.
+  function severityText(node, vulnerabilities) {
+    var worst = worstSeverity(node, vulnerabilities);
+    if (worst !== null) return worst;
+    if (hasFindings(node) || node.status === "vulnerable") return SEVERITY_UNKNOWN;
+    return null;
+  }
+
   function nodeBreathMs(table, node, vulnerabilities) {
     var kind = nodeKind(node, vulnerabilities);
     var base = table.nodes[kind].breath_ms;
@@ -159,6 +169,46 @@
     return kind === null ? [] : table.surgery[kind].classes.slice();
   }
 
+  // ---------- after-state overlay (R7.7) ----------
+  // From resolution.resolved of a POST /operations response that passed; nothing else.
+
+  function afterResolved(response) {
+    var resolution = own(response, "resolution");
+    if (resolution === null || typeof resolution !== "object" || resolution.ok !== true) return null;
+    var resolved = own(resolution, "resolved");
+    if (resolved === null || typeof resolved !== "object" || Array.isArray(resolved)) return null;
+    return Object.keys(resolved).length ? resolved : null;
+  }
+
+  function afterVersion(nodeId, response) {
+    var resolved = afterResolved(response);
+    if (resolved === null || typeof nodeId !== "string") return null;
+    var version = own(resolved, nodeId);
+    return typeof version === "string" ? version : null;
+  }
+
+  function afterNodeKind(node, response) {
+    if (afterResolved(response) === null) return null;
+    var version = afterVersion(node.id, response);
+    if (version === null) return "removed";
+    return version !== node.version ? "changed" : "unchanged";
+  }
+
+  function afterClasses(table, kind) {
+    var entry = kind === null ? undefined : own(table.after, kind);
+    return entry ? entry.classes.slice() : [];
+  }
+
+  function afterNodeClasses(table, node, response) { return afterClasses(table, afterNodeKind(node, response)); }
+
+  function afterEdgeKind(edge, response) {
+    if (afterResolved(response) === null) return null;
+    if (afterVersion(edge.source, response) === null || afterVersion(edge.target, response) === null) return "removed";
+    return edge.conflict === true ? "healed" : "unchanged";
+  }
+
+  function afterEdgeClasses(table, edge, response) { return afterClasses(table, afterEdgeKind(edge, response)); }
+
   var api = {
     SEVERITY_UNKNOWN: SEVERITY_UNKNOWN,
     own: own,
@@ -168,6 +218,7 @@
     nodeAssumed: nodeAssumed,
     nodeClasses: nodeClasses,
     worstSeverity: worstSeverity,
+    severityText: severityText,
     nodeBreathMs: nodeBreathMs,
     nodeUrgent: nodeUrgent,
     edgeKind: edgeKind,
@@ -176,7 +227,12 @@
     surgeryNodeKind: surgeryNodeKind,
     surgeryNodeClasses: surgeryNodeClasses,
     surgeryEdgeKind: surgeryEdgeKind,
-    surgeryEdgeClasses: surgeryEdgeClasses
+    surgeryEdgeClasses: surgeryEdgeClasses,
+    afterVersion: afterVersion,
+    afterNodeKind: afterNodeKind,
+    afterNodeClasses: afterNodeClasses,
+    afterEdgeKind: afterEdgeKind,
+    afterEdgeClasses: afterEdgeClasses
   };
 
   if (typeof module === "object" && module.exports) module.exports = api;

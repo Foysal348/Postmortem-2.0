@@ -662,6 +662,21 @@ Every `datetime.now()` becomes `datetime.now(timezone.utc)`. A cache row whose s
 - Cold time depends on the network: the Simple API has no version filter, so each Assumed package costs one full release-list download (for example boto3's page is several MB).
 - Extras requested by a parent on a transitive dependency are not followed.
 
+## Round-2 review fixes (R7.6, R7.7, R9.4, R11)
+
+Added 2 Dec 2026 from four independent reviews (`docs/reviews/round2/priority-list.md`, 47 items).
+
+- **Client address (R11.1).** uvicorn runs with `--forwarded-allow-ips "*"`, which trusts the leftmost `X-Forwarded-For` entry, a value the client sets. The limiter keys on the right-most entry instead (the one the proxy appended), falling back to the socket peer when the header is absent.
+- **Global resolver cap (R11.2).** A second sliding-window limiter with one shared key, for example 20 runs a minute, checked after the per-address one.
+- **Analysis limits (R11.3).** An `asyncio.Semaphore` around cold `analyse` work (memoized patients skip it), and a per-address limiter on `POST /api/patients`. Both answer 429 with `Retry-After`.
+- **Exact diff (P7).** `build_edited_manifest` records, for every output line, the index of the original line it came from (or none if it was added). `compute_diff` is built from that mapping instead of difflib, so repeated lines can never be mis-aligned.
+- **Inconclusive surgery (R7.6).** `ResolutionResult.inconclusive` is set for timeouts, start failures and pip output showing a network or index error. The verdict is "The surgery was inconclusive", there is no sdist hint, and the result is never memoized.
+- **Severity as text (R9.4).** Node labels and the organ list name the worst known severity ("Vulnerable: HIGH"). Infected conflicts keep the red glow; non-urgent vulnerable halos are softer, so conflicts and critical/high findings stay loudest.
+- **After-state overlay (R7.7).** After Operate, organs whose version the edit changes get a cyan "after" outline with the new version in the label, and conflicts the resolver closed are drawn as a healed (pale) artery. The overlay is labelled "Simulation" and is cleared by Clear the tray or a new patient.
+- **Plan C (R7.5).** A third built-in plan for the demo patient that modernises the Flask stack, verified live with the pip dry-run before it ships; Compare shows A, B and C, with one line stating how they differ (edits, OSV findings left).
+- **Downloads (R11.4).** Wheel and `.metadata` URLs must have host `files.pythonhosted.org`; responses are streamed with a byte cap and `METADATA` entries above a size cap are refused, each giving an Unknown reason.
+- **Headers and reports (R11.5, R11.6).** A small middleware adds the headers; the policy allows only `self` plus the Google Fonts hosts the page already uses. Report text breaks bare URLs so no renderer can autolink them.
+- **Not fixable on the free host.** The resolver stays a process, not a sandbox (Render free cannot run nested containers); the README says so, and the Docker image runs it as an unprivileged user.
 ## Data Models
 
 The Pydantic models in `models.py` (above) are the canonical data structures. This section summarizes the field-level requirement traceability and the key relationships.

@@ -31,7 +31,8 @@
  * so the drawer shows the conflict first.
  * which drawer.js answers by opening the evidence drawer. drawer.js drives the
  * what-if view through window.PostMortem.graph (applySurgery, clearSurgery, fit,
- * focusOrgan).
+ * focusOrgan). theatre.js drives the after-state overlay (R7.7) through showAfter and
+ * clearAfter; the overlay and the what-if view are never shown together.
  */
 (function () {
   "use strict";
@@ -61,11 +62,21 @@
   }, []).join(" ");
   var REMOVED_CLASS = VL.surgery.removed.classes[0];
   var DIMMED_CLASS = VL.surgery.bystander.classes[0];
-  // Organs and vessels the what-if view has cut out or dimmed: no motion at all.
-  function stilled(el) { return el.hasClass(REMOVED_CLASS) || el.hasClass(DIMMED_CLASS); }
+  var AFTER_CLASSES = Object.keys(VL.after).reduce(function (all, kind) {
+    return all.concat(VL.after[kind].classes);
+  }, []).join(" ");
+  var AFTER_REMOVED_CLASS = VL.after.removed.classes[0];
+  var HEALED_CLASS = VL.after.healed.classes[0];
+  // Organs and vessels the what-if view has cut out or dimmed, and the after-state
+  // overlay has ghosted or healed: no motion at all.
+  function stilled(el) {
+    return el.hasClass(REMOVED_CLASS) || el.hasClass(DIMMED_CLASS) ||
+      el.hasClass(AFTER_REMOVED_CLASS) || el.hasClass(HEALED_CLASS);
+  }
 
   var cy = null;
   var current = null;
+  var after = null;   // the after-state overlay on show (R7.7), or null
   var plan = null;
   var buttons = Object.create(null);
   var notes = Object.create(null);
@@ -102,21 +113,38 @@
     return "Assumed " + (node.version || "version") + " (newest allowed by " + assumedSpec(node) + ")";
   }
 
+  // Organ list status, with the worst known severity as text (R9.4):
+  // "Vulnerable: HIGH", "Conflict, also infected (HIGH)". The unknown-severity kinds
+  // already say "(severity unknown)" in their table label.
   function statusText(node, vulns) {
     var kind = V.nodeKind(node, vulns);
+    var severity = V.severityText(node, vulns);
     var text = kind === "unknown" ? "Unknown: no evidence" : VL.nodes[kind].label;
+    if (kind === "vulnerable" && severity !== null) text += ": " + severity;
     var marker = V.nodeMarker(node, vulns);
     if (marker !== null) text += ", " + VL.markers[marker].label.toLowerCase();
+    // "Also infected (severity unknown)" already names it; otherwise add the severity.
+    if (marker !== null && severity !== null && VL.markers[marker].label.indexOf(severity) === -1) {
+      text += " (" + severity + ")";
+    }
     if (kind === "unknown" && node.unknown_reason) text += " (" + node.unknown_reason + ")";
     if (V.nodeAssumed(node)) text += ". " + assumedText(node);
     return text;
   }
 
   // Canvas label. An Assumed version is marked on the first line so it never looks pinned.
+  // The second line names the status and the worst known severity, so a still frame or
+  // reduced motion loses nothing (R9.4): "\u2623 Vulnerable: HIGH",
+  // "\u2716 Conflict + \u2623 findings: HIGH". An infected conflict keeps its red glow,
+  // so the \u2623 in its label carries the infection.
   function nodeLabel(node, vulns) {
     var kind = V.nodeKind(node, vulns);
+    var severity = V.severityText(node, vulns);
     var second = VL.nodes[kind].glyph + " " + VL.nodes[kind].label;
-    if (V.nodeMarker(node, vulns) !== null) second += " + findings";
+    if (kind === "vulnerable" && severity !== null) second += ": " + severity;
+    if (V.nodeMarker(node, vulns) !== null) {
+      second += " + " + VL.nodes.vulnerable.glyph + " findings" + (severity !== null ? ": " + severity : "");
+    }
     var first = node.id + (node.version ? " " + node.version : "");
     if (V.nodeAssumed(node)) first += " (assumed)";
     return first + "\n" + second;
@@ -140,6 +168,26 @@
     return "\n" + (V.nodeAssumed(target) ? "assumed " : "pinned ") + target.version;
   }
 
+  // Accessible name of the canvas, from the payload (P2-04), e.g. "Dependency graph:
+  // 11 organs, 1 torn artery, 7 with known OSV findings, 2 Unknown. ..."
+  function graphName(payload, byId, vulns) {
+    var ids = Object.keys(byId);
+    var torn = Array.isArray(payload.conflicts) ? payload.conflicts.length : 0;
+    var infected = ids.filter(function (id) {
+      return V.hasFindings(byId[id]) || byId[id].status === "vulnerable";
+    }).length;
+    var unknown = ids.filter(function (id) { return V.nodeKind(byId[id], vulns) === "unknown"; }).length;
+    var assumed = ids.filter(function (id) { return V.nodeAssumed(byId[id]); }).length;
+    var parts = [
+      plural(ids.length, "organ", "organs"),
+      plural(torn, "torn artery", "torn arteries"),
+      infected + " with known OSV findings",
+      unknown + " Unknown"
+    ];
+    if (assumed > 0) parts.push(assumed + " on an assumed version");
+    return "Dependency graph: " + parts.join(", ") + ". Use the organ list to explore it by keyboard.";
+  }
+
   // ---------- elements ----------
 
   function indexNodes(payload) {
@@ -156,11 +204,14 @@
     Object.keys(byId).forEach(function (id) {
       var n = byId[id];
       var kind = V.nodeKind(n, vulns);
+      var label = nodeLabel(n, vulns);
       els.push({
         group: "nodes",
         data: {
           id: id,
-          label: nodeLabel(n, vulns),
+          label: label,
+          base: label,   // the label as uploaded; the after-state overlay adds to it
+          version: n.version || null,
           labelMax: 600,
           breath: V.nodeBreathMs(VL, n, vulns) || 0,
           depth: kind === "healthy" ? STILL_DEPTH : BREATH_DEPTH,
@@ -175,17 +226,18 @@
       if (!e || !V.own(byId, e.source) || !V.own(byId, e.target)) return;
       var kind = V.edgeKind(e, byId);
       var target = V.own(byId, e.target);
+      var label = kind === "conflict" ? "torn: needs " + (e.specifier || "?") + tornVersion(target) : "";
       els.push({
         group: "edges",
         data: {
           id: "e:" + i,   // ':' never appears in a canonical package name
           source: e.source,
           target: e.target,
+          conflict: e.conflict === true,
           pulse: kind === "conflict",
           torn: kind === "conflict",
-          label: kind === "conflict"
-            ? "torn: needs " + (e.specifier || "?") + tornVersion(target)
-            : "",
+          label: label,
+          base: label,
           lmx: 0,
           lmy: 0,
           text: edgeText(e, byId)
@@ -208,7 +260,8 @@
       amber: cssVar("--amber", "#ffc05c"),
       ash: cssVar("--ash", "#bcb7b0"),
       fog: cssVar("--fog", "#a3acb6"),
-      focus: cssVar("--focus", "#ffd98a")
+      focus: cssVar("--focus", "#ffd98a"),
+      calm: cssVar("--calm", "#9fe6f2")
     };
     return [
       { selector: "node", style: {
@@ -237,9 +290,12 @@
         "border-opacity": 0.85, color: c.boneDim, "font-weight": 400,
         "underlay-color": c.fog, "underlay-opacity": 0.1, "underlay-padding": 8
       } },
+      // Non-urgent infection (moderate, low or unknown severity): a soft halo, so it
+      // never out-shouts a conflict. node[?urgent] restores the loud halo for critical
+      // and high findings; the label names the severity either way.
       { selector: ".node-vuln", style: {
         shape: "hexagon", "background-color": "#23361b", "border-color": c.ichor, "border-width": 5,
-        "underlay-color": c.ichor, "underlay-opacity": 0.34, "underlay-padding": 20
+        "underlay-color": c.ichor, "underlay-opacity": 0.2, "underlay-padding": 12
       } },
       { selector: ".node-vuln.sev-unknown", style: {
         "background-color": "#2e2d2b", "border-color": c.ash, "underlay-color": c.ash
@@ -257,6 +313,10 @@
         "underlay-color": c.ichor, "underlay-opacity": 0.4, "underlay-padding": 24
       } },
       { selector: ".has-findings.sev-unknown", style: { "underlay-color": c.ash } },
+      // An infected conflict keeps its red glow (later rules win in Cytoscape): the
+      // conflict is the more urgent fact, and the label's "+ \u2623 findings: <severity>"
+      // still shows the infection.
+      { selector: ".node-conflict.has-findings", style: { "underlay-color": c.blood } },
       // Assumed version (R10.2): dashed border on any kind; the kind keeps its colours.
       { selector: ".assumed", style: { "border-style": "dashed" } },
       { selector: "node[?urgent]", style: {
@@ -310,6 +370,23 @@
         width: 6, "line-color": c.blood, "target-arrow-color": c.blood, "line-opacity": 1,
         "line-style": "dashed", "line-dash-pattern": [6, 9], "z-index": 15
       } },
+      // after-state overlay (R7.7): classes come from VISUAL_LANGUAGE["after"]. The
+      // pale cyan of "survives"; labels in --calm keep 4.5:1 on the stage.
+      { selector: "node" + sel("after", "changed"), style: {
+        "border-color": c.calm, "border-width": 7, "border-style": "solid", "border-opacity": 1,
+        color: c.calm, "underlay-color": c.calm, "underlay-opacity": 0.25, "underlay-padding": 14
+      } },
+      { selector: "node" + sel("after", "removed"), style: {
+        "border-style": "dashed", "border-color": c.boneDim, "border-opacity": 0.8,
+        "background-opacity": 0.1, "underlay-opacity": 0, color: c.boneDim
+      } },
+      { selector: "edge" + sel("after", "removed"), style: {
+        "line-opacity": 0.3, "line-style": "dashed", "target-arrow-color": "#4a4448"
+      } },
+      { selector: "edge" + sel("after", "healed"), style: {
+        width: 5, "line-color": c.calm, "line-opacity": 1, "line-style": "solid",
+        "target-arrow-color": c.calm, color: c.calm, "text-border-color": c.calm
+      } },
       { selector: "." + HIGHLIGHT, style: {
         "overlay-color": c.focus, "overlay-opacity": 0.16, "overlay-padding": 12
       } },
@@ -331,9 +408,14 @@
     return measureCtx.measureText(text).width;
   }
 
+  // The what-if banner and the after-state banner are never shown together.
   function bannerInset() {
-    var banner = $("surgery-banner");
-    return banner && !banner.hidden ? banner.offsetHeight + BANNER_GAP : 0;
+    var inset = 0;
+    ["surgery-banner", "after-banner"].forEach(function (id) {
+      var banner = $(id);
+      if (banner && !banner.hidden) inset = Math.max(inset, banner.offsetHeight + BANNER_GAP);
+    });
+    return inset;
   }
 
   function relayout() {
@@ -584,6 +666,7 @@
 
   // Call after the banner is visible, so the fit leaves room under it.
   function applySurgery(result) {
+    hideAfter();   // a force remove is another surgery: the after-state overlay goes
     clearMarks();
     if (!current || !result || typeof result.package !== "string") return;
     if (cy) {
@@ -616,9 +699,120 @@
     relayout();
   }
 
+  // ---------- after-state overlay (R7.7) ----------
+  // After an Operate that passed the resolver: organs whose version pip picked
+  // differently get a pale cyan outline and "-> version" in their label, organs pip
+  // would not install are ghosted, and torn arteries between two installed packages
+  // are drawn healed. Which element gets what comes from visual.js (afterNodeKind,
+  // afterEdgeKind) on the server's resolution.resolved only. A labelled banner says it
+  // is a simulation. Statuses and findings on the slab still describe the upload.
+
+  function afterNote(kind, node, version) {
+    if (kind === "changed") return "After the surgery (simulation): " + (node.version || "unpinned") + " \u2192 " + version;
+    if (kind === "removed") return "After the surgery (simulation): not installed";
+    return "";
+  }
+
+  function afterLabel(base, kind, version) {
+    var lines = String(base || "").split("\n");
+    if (kind === "changed") lines[0] += " \u2192 " + version;
+    else if (kind === "removed") lines[0] += " \u2192 not installed";
+    return lines.join("\n");
+  }
+
+  function afterSummary(title, counts) {
+    var parts = [plural(counts.changed, "organ changes version", "organs change version")];
+    if (counts.healed) parts.push(plural(counts.healed, "torn artery closed", "torn arteries closed"));
+    if (counts.removed) parts.push(plural(counts.removed, "organ not installed", "organs not installed"));
+    return title + ": " + parts.join(", ") + ". The cyan outline and \u2192 show the versions pip picked; " +
+      "status lines and findings still describe the uploaded patient.";
+  }
+
+  function clearAfterMarks() {
+    if (cy) {
+      cy.batch(function () {
+        cy.elements().removeClass(AFTER_CLASSES);
+        cy.elements().forEach(function (e) { e.data("label", e.data("base")); });
+      });
+    }
+    Object.keys(buttons).forEach(function (id) {
+      if (buttons[id].getAttribute("data-after") === null) return;
+      buttons[id].removeAttribute("data-after");
+      notes[id].textContent = "";
+      notes[id].hidden = true;
+    });
+  }
+
+  // Hides the overlay and its banner; the caller re-fits the graph.
+  function hideAfter() {
+    var shown = after !== null;
+    after = null;
+    clearAfterMarks();
+    var banner = $("after-banner");
+    if (banner) banner.hidden = true;
+    return shown;
+  }
+
+  function clearAfter() {
+    if (hideAfter()) relayout();
+  }
+
+  // response: the POST /operations body. Returns true when an overlay is shown.
+  function showAfter(response, title) {
+    var had = hideAfter();
+    var byId = current ? current.byId : null;
+    var ids = byId ? Object.keys(byId) : [];
+    var kinds = Object.create(null);
+    ids.forEach(function (id) { kinds[id] = V.afterNodeKind(byId[id], response); });
+    if (!ids.length || ids.some(function (id) { return kinds[id] === null; })) {
+      if (had) relayout();
+      return false;   // failed, inconclusive or no resolved set: no overlay
+    }
+    // A force remove what-if (drawer.js) is put back before the overlay goes on.
+    document.dispatchEvent(new CustomEvent("postmortem:after-shown", { detail: {} }));
+    after = { title: title };
+    var counts = { changed: 0, removed: 0, healed: 0 };
+    ids.forEach(function (id) { if (kinds[id] in counts) counts[kinds[id]] += 1; });
+    (Array.isArray(current.payload.edges) ? current.payload.edges : []).forEach(function (e) {
+      if (e && V.own(byId, e.source) && V.own(byId, e.target) && V.afterEdgeKind(e, response) === "healed") counts.healed += 1;
+    });
+    $("after-text").textContent = afterSummary(title, counts);
+    $("after-banner").hidden = false;
+    if (cy) {
+      cy.batch(function () {
+        cy.nodes().forEach(function (n) {
+          var node = byId[n.id()];
+          var version = V.afterVersion(n.id(), response);
+          var nodeClasses = V.afterNodeClasses(VL, node, response);
+          if (nodeClasses.length) n.addClass(nodeClasses.join(" "));
+          n.data("label", afterLabel(n.data("base"), kinds[n.id()], version));
+        });
+        cy.edges().forEach(function (e) {
+          var edge = { source: e.data("source"), target: e.data("target"), conflict: e.data("conflict") };
+          var kind = V.afterEdgeKind(edge, response);
+          var edgeClasses = V.afterEdgeClasses(VL, edge, response);
+          if (edgeClasses.length) e.addClass(edgeClasses.join(" "));
+          if (kind === "healed") e.data("label", "closed (simulation)");
+        });
+        // Drop the motion bypass styles so the ghosted / healed stylesheet rules apply.
+        cy.nodes().filter(stilled).removeStyle("width height underlay-opacity underlay-padding");
+        cy.edges().filter(stilled).removeStyle("width line-dash-offset");
+      });
+    }
+    ids.forEach(function (id) {
+      if (!buttons[id] || kinds[id] === "unchanged") return;
+      buttons[id].setAttribute("data-after", kinds[id]);
+      notes[id].textContent = afterNote(kinds[id], byId[id], V.afterVersion(id, response));
+      notes[id].hidden = false;
+    });
+    relayout();
+    return true;
+  }
+
   // ---------- lifecycle ----------
 
   function destroy() {
+    hideAfter();
     stopShake();
     stopMotion();
     if (cy) cy.destroy();
@@ -642,10 +836,7 @@
     renderList(byId, vulns);
 
     var container = $("graph");
-    var nodeCount = Object.keys(byId).length;
-    var edgeCount = Array.isArray(payload.edges) ? payload.edges.length : 0;
-    container.setAttribute("aria-label", "Dependency graph of " + plural(nodeCount, "organ", "organs") +
-      " and " + plural(edgeCount, "vessel", "vessels") + ". Use the organ list to explore it by keyboard.");
+    container.setAttribute("aria-label", graphName(payload, byId, vulns));
 
     if (typeof window.cytoscape !== "function" || !L) {
       var note = document.createElement("p");
@@ -714,6 +905,10 @@
   $("zoom-in").addEventListener("click", function () { zoomBy(1.25); });
   $("zoom-out").addEventListener("click", function () { zoomBy(0.8); });
   $("zoom-fit").addEventListener("click", relayout);
+  $("after-hide").addEventListener("click", function () {
+    clearAfter();
+    PM.announce("The slab shows the patient as uploaded again. The rehearsed result stays in the operating theatre.");
+  });
   $("organ-list").addEventListener("keydown", onListKey);
 
   document.addEventListener("postmortem:patient-loaded", function (evt) {
@@ -725,6 +920,8 @@
   PM.graph = {
     applySurgery: applySurgery,
     clearSurgery: clearSurgery,
+    showAfter: showAfter,
+    clearAfter: clearAfter,
     fit: relayout,
     focusOrgan: function (id) {
       if (buttons[id]) buttons[id].focus();

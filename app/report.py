@@ -22,7 +22,9 @@ the uploaded manifest. Identifiers go in code spans whose delimiter is longer th
 backtick run inside; free text has backslashes, backticks, brackets and `<` escaped;
 table cells escape `|`; newlines are collapsed outside code blocks; multi-line values
 (the unified diff, pip's error) go in fenced blocks whose fence is longer than any
-backtick run inside. Only https URLs become links. The resolver's raw report path is a
+backtick run inside. Only https URLs become links (R11.6): `link()` makes them, and free
+text breaks the bare URLs, `www.` hosts and email addresses that GitHub-flavoured
+Markdown would otherwise autolink (see `text`). The resolver's raw report path is a
 server-side temp file and is left out of the report.
 
 Assumed versions (R10.2): the organs, conflicts and OSV tables have an "Assumed"
@@ -59,6 +61,7 @@ from app.models import (
     ResolutionResult,
     SurgeryReport,
     ValidationError,
+    require_aware_utc,
 )
 
 DEFAULT_TARGET_LABEL = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
@@ -98,11 +101,10 @@ STATUS_MEANING = {
 
 
 def _utc(dt: Optional[datetime]) -> datetime:
+    # R2.12: a naive time is refused, never reinterpreted as UTC.
     if dt is None:
         return datetime.now(timezone.utc)
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    return require_aware_utc(dt)
 
 
 def osv_link(record_id: str) -> str:
@@ -242,11 +244,36 @@ def _longest_backtick_run(s: str) -> int:
     return max((len(m) for m in _BACKTICKS.findall(s)), default=0)
 
 
+_SCHEME_COLON = re.compile(r":(?=//)")
+_WWW_DOT = re.compile(r"(?<=www)\.", re.IGNORECASE)
+_AT_RUN = re.compile(r"@+")  # one span per run: '`@``@`' would parse as one span holding backticks
+
+
 def text(value: Any) -> str:
-    """Free text on one line, with Markdown that could build links, code or HTML escaped."""
+    """
+    Free text on one line, with Markdown that could build links, code or HTML escaped.
+
+    Bare-URL autolinks (R11.6). GitHub renders with cmark-gfm, whose autolink extension
+    (extensions/autolink.c) links free text in two ways:
+    - while parsing inlines, on a ':' followed by '//' after an http/https/ftp scheme,
+      and on a 'w' that starts 'www.'. Backslash escapes are handled first, so the
+      escaped character never reaches that matcher: '\\://' and 'www\\.' render as plain
+      '://' and 'www.' (':' and '.' are ASCII punctuation, so the escape is valid
+      CommonMark and the backslash is not shown). Every '://' is broken, whatever the
+      scheme, which also covers 'HTTP://'.
+    - after parsing, by scanning text nodes for 'local@domain' emails (plus 'mailto:'
+      and 'xmpp:'). That pass first merges adjacent text nodes, so a backslash or an
+      entity before '@' would be undone; a one-character code span around '@' is a
+      separate node, so no text node holds both halves of the address.
+    No zero-width characters or raw HTML are used. Must run after the backslash and
+    backtick escaping, so every inserted backslash or backtick is unescaped itself.
+    """
     s = _one_line(value)
     for ch in ("\\", "`", "[", "]"):
         s = s.replace(ch, "\\" + ch)
+    s = _SCHEME_COLON.sub(r"\\:", s)
+    s = _WWW_DOT.sub(r"\\.", s)
+    s = _AT_RUN.sub(lambda m: f"`{m.group(0)}`", s)
     return s.replace("<", "&lt;")
 
 
@@ -482,7 +509,9 @@ def _surgery_md(s: Optional[ReportSurgery]) -> list[str]:
         out += ["", "### Notes", "", *(f"- {text(n)}" for n in s.notes)]
 
     r = s.resolution
-    out += ["", "### Resolver", "", f"- Constraints satisfied: {'yes' if r.ok else 'no'}", f"- Label: {text(r.label)}"]
+    # R7.6: an inconclusive run (timeout, no start, network or index error) is not a "no".
+    satisfied = "yes" if r.ok else "unknown (the resolver did not finish)" if r.inconclusive else "no"
+    out += ["", "### Resolver", "", f"- Constraints satisfied: {satisfied}", f"- Label: {text(r.label)}"]
     if r.environment:
         out.append("- Environment: " + ", ".join(f"{code(k)}={code(v)}" for k, v in sorted(r.environment.items())))
     if r.error:

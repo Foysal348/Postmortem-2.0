@@ -8,12 +8,13 @@ The NodeStatus enum is the linchpin for the "Unknown is never green" principle (
 it is a closed enum, making "Unknown and healthy" unrepresentable at the type level.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Annotated, Literal, Optional, Union
 
 from packaging.version import Version
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -34,6 +35,21 @@ def parse_version(v: Any) -> Version:
 
 # Annotated type for Version that handles both serialization and deserialization
 VersionField = Annotated[Version, BeforeValidator(parse_version)]
+
+
+NAIVE_TIMESTAMP_ERROR = "timestamp must be timezone-aware (R2.12); a naive time is never guessed as UTC"
+
+
+def require_aware_utc(value: datetime) -> datetime:
+    """Reject a naive datetime; convert an aware one to UTC (its offset is known)."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(NAIVE_TIMESTAMP_ERROR)
+    return value.astimezone(timezone.utc)
+
+
+# A recorded timestamp (R2.12, tech.md): timezone-aware, stored in UTC. A naive value
+# (no offset, e.g. a local now() or "2026-01-01T00:00:00") is rejected, never guessed.
+UTCDateTime = Annotated[datetime, AfterValidator(require_aware_utc)]
 
 
 class EvidenceSource(str, Enum):
@@ -114,12 +130,14 @@ class Evidence(BaseModel):
         default=None,
         description="URL from which this data was fetched (None for synthetic/unknown sources)",
     )
-    fetched_at: datetime = Field(
-        ..., description="Timestamp when this data was fetched (or generated)"
+    fetched_at: UTCDateTime = Field(
+        ...,
+        description="When this data was fetched (or generated): timezone-aware, stored in UTC; naive is rejected (R2.12)",
     )
 
 
 _ASSUMED_HEALTHY_ERROR = "a node with an assumed-latest version can never be healthy (R10.4)"
+_UNKNOWN_HEALTHY_ERROR = "a node with an unknown_reason can never be healthy (R2.11, R3.3)"
 
 
 class PackageNode(BaseModel):
@@ -134,8 +152,8 @@ class PackageNode(BaseModel):
     and R3.3 (status assignment).
     """
 
-    # validate_assignment: the "Assumed is never healthy" check below also runs when a
-    # later stage assigns `node.status`, not only at construction.
+    # validate_assignment: the "Assumed is never healthy" and "Unknown is never healthy"
+    # checks below also run when a later stage assigns a field, not only at construction.
     model_config = ConfigDict(arbitrary_types_allowed=True, validate_assignment=True)
 
     id: str = Field(
@@ -223,10 +241,31 @@ class PackageNode(BaseModel):
             raise ValueError(_ASSUMED_HEALTHY_ERROR)
         return value
 
+    # R2.11 / R3.3: a node with a (non-empty) unknown_reason lacks reliable evidence, so
+    # it is never HEALTHY. Same pattern as above: the field validators refuse a bad
+    # assignment before it is applied, so the old values stay. A stage that recovers an
+    # Unknown node must clear unknown_reason before it assigns HEALTHY.
+    @field_validator("status")
+    @classmethod
+    def _status_not_healthy_if_unknown_reason(cls, value: NodeStatus, info: ValidationInfo) -> NodeStatus:
+        if value == NodeStatus.HEALTHY and info.data.get("unknown_reason"):
+            raise ValueError(_UNKNOWN_HEALTHY_ERROR)
+        return value
+
+    @field_validator("unknown_reason")
+    @classmethod
+    def _no_unknown_reason_if_healthy(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
+        if value and info.data.get("status") == NodeStatus.HEALTHY:
+            raise ValueError(_UNKNOWN_HEALTHY_ERROR)
+        return value
+
     @model_validator(mode="after")
-    def _assumed_never_healthy(self) -> "PackageNode":
-        if self.version_source == "assumed-latest" and self.status == NodeStatus.HEALTHY:
-            raise ValueError(_ASSUMED_HEALTHY_ERROR)
+    def _assumed_or_unknown_never_healthy(self) -> "PackageNode":
+        if self.status == NodeStatus.HEALTHY:
+            if self.version_source == "assumed-latest":
+                raise ValueError(_ASSUMED_HEALTHY_ERROR)
+            if self.unknown_reason:
+                raise ValueError(_UNKNOWN_HEALTHY_ERROR)
         return self
 
     @field_serializer("pinned_version", "assumed_version", when_used="json")
@@ -384,9 +423,15 @@ class Advisory(BaseModel):
         default_factory=list,
         description="Alias IDs for the same vulnerability (CVE, GHSA, PYSEC identifiers)",
     )
-    modified_at: Optional[datetime] = Field(
+    # OSV's own RFC 3339 time, which always carries an offset. app/osv.py maps a naive or
+    # unparseable value to None before building the model, so the same aware-UTC rule
+    # applies here without ever guessing a zone (R2.12).
+    modified_at: Optional[UTCDateTime] = Field(
         default=None,
-        description="Timestamp of the last modification to this record (None if OSV did not report a parseable one)",
+        description=(
+            "Timestamp of the last modification to this record, in UTC (None if OSV did not "
+            "report a parseable one with an offset)"
+        ),
     )
     severity_label: str = Field(
         ...,
@@ -584,6 +629,13 @@ class ResolutionResult(BaseModel):
         ...,
         description="Human-readable label: 'Constraints satisfied - runtime not tested' on success; error message on failure",
     )
+    inconclusive: bool = Field(
+        default=False,
+        description=(
+            "R7.6: True if the resolver did not finish (timeout, could not start, network or index "
+            "error). Then ok is False but nothing is known about the constraints: not a conflict."
+        ),
+    )
 
 
 class ValidationError(BaseModel):
@@ -739,7 +791,9 @@ class ReportSummary(BaseModel):
 
     patient_id: str = Field(..., description="Session id of the patient")
     patient_name: Optional[str] = Field(default=None, description="Display name, if any")
-    generated_at: datetime = Field(..., description="When the report was generated (UTC)")
+    generated_at: UTCDateTime = Field(
+        ..., description="When the report was generated: timezone-aware UTC; naive is rejected (R2.12)"
+    )
     target_environment_label: str = Field(..., description="e.g. 'CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)'")
     target_environment: dict[str, str] = Field(default_factory=dict, description="PEP 508 marker values used")
     graph_kind: str = Field(default="declared", description="Always 'declared' for the analysis graph")
@@ -850,7 +904,7 @@ class ReportSurgery(BaseModel):
     """The last rehearsed surgery (POST /operations result)."""
 
     operations: list[Operation] = Field(default_factory=list, description="Operations applied (empty = baseline)")
-    verdict: str = Field(..., description="'The patient survives' or 'The patient dies on the table'")
+    verdict: str = Field(..., description="'The patient survives', 'The patient dies on the table' or 'The surgery was inconclusive'")
     honesty: str = Field(..., description="What the verdict does and does not mean (runtime not tested)")
     changed: bool = Field(..., description="Whether the manifest text changed")
     unified_diff: str = Field(default="", description="Exact unified diff of the manifest")

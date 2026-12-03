@@ -17,6 +17,11 @@ import pytest
 from app.visual import (
     SEVERITY_UNKNOWN,
     VISUAL_LANGUAGE,
+    after_edge_classes,
+    after_edge_kind,
+    after_node_classes,
+    after_node_kind,
+    after_version,
     ecg_state,
     edge_classes,
     edge_kind,
@@ -26,10 +31,12 @@ from app.visual import (
     node_breath_ms,
     node_marker,
     node_urgent,
+    severity_text,
     surgery_edge_classes,
     surgery_edge_kind,
     surgery_node_classes,
     surgery_node_kind,
+    worst_severity,
 )
 
 NODE = shutil.which("node")
@@ -45,6 +52,7 @@ const out = {
   nodes: c.nodes.map(([n, vul]) => ({
     kind: v.nodeKind(n, vul), marker: v.nodeMarker(n, vul), classes: v.nodeClasses(c.table, n, vul),
     breath: v.nodeBreathMs(c.table, n, vul), urgent: v.nodeUrgent(n, vul), assumed: v.nodeAssumed(n),
+    worst: v.worstSeverity(n, vul), severity: v.severityText(n, vul),
   })),
   edges: c.edges.map(([e, byId]) => ({ kind: v.edgeKind(e, byId), classes: v.edgeClasses(c.table, e, byId) })),
   ecg: c.payloads.map((p) => v.ecgState(p)),
@@ -53,6 +61,12 @@ const out = {
   })),
   surgeryEdges: c.surgeryEdges.map(([e, r]) => ({
     kind: v.surgeryEdgeKind(e, r), classes: v.surgeryEdgeClasses(c.table, e, r),
+  })),
+  afterNodes: c.afterNodes.map(([n, r]) => ({
+    kind: v.afterNodeKind(n, r), classes: v.afterNodeClasses(c.table, n, r), version: v.afterVersion(n.id, r),
+  })),
+  afterEdges: c.afterEdges.map(([e, r]) => ({
+    kind: v.afterEdgeKind(e, r), classes: v.afterEdgeClasses(c.table, e, r),
   })),
 };
 process.stdout.write(JSON.stringify(out));
@@ -182,6 +196,31 @@ SURGERY_EDGE_CASES = [
     ({"source": "a", "target": "b"}, None),
 ]
 
+# Shaped like POST /api/patients/{id}/operations responses (R7.7).
+PASS = {"resolution": {"ok": True, "resolved": {"requests": "2.19.0", "urllib3": "1.23", "constructor": "1.0"}}}
+NO_OVERLAY = [None, {}, {"resolution": None}, {"resolution": {"ok": False, "resolved": None}},
+              {"resolution": {"ok": False, "inconclusive": True, "resolved": None}},
+              {"resolution": {"ok": "true", "resolved": {"urllib3": "1.23"}}},
+              {"resolution": {"ok": True, "resolved": {}}}, {"resolution": {"ok": True, "resolved": ["urllib3"]}},
+              {"resolution": {"ok": True, "resolved": {"urllib3": 1.23}}}]
+AFTER_NODE_CASES = [
+    ({"id": "urllib3", "version": "1.24.1"}, PASS),
+    ({"id": "urllib3", "version": "1.23"}, PASS),
+    ({"id": "urllib3"}, PASS),
+    ({"id": "flask", "version": "0.12.2"}, PASS),
+    ({"id": "constructor", "version": "1.0"}, PASS),
+    ({"id": "tostring", "version": "1.0"}, PASS),
+    ({"id": None, "version": "1.0"}, PASS),
+] + [({"id": "urllib3", "version": "1.24.1"}, r) for r in NO_OVERLAY]
+AFTER_EDGE_CASES = [
+    ({"source": "requests", "target": "urllib3", "conflict": True}, PASS),
+    ({"source": "requests", "target": "urllib3", "conflict": False}, PASS),
+    ({"source": "requests", "target": "urllib3"}, PASS),
+    ({"source": "requests", "target": "urllib3", "conflict": "true"}, PASS),
+    ({"source": "flask", "target": "urllib3", "conflict": True}, PASS),
+    ({"source": "requests", "target": "chardet", "conflict": False}, PASS),
+] + [({"source": "requests", "target": "urllib3", "conflict": True}, r) for r in NO_OVERLAY]
+
 
 @pytest.fixture(scope="module")
 def js_results(tmp_path_factory):
@@ -196,6 +235,8 @@ def js_results(tmp_path_factory):
         "payloads": PAYLOAD_CASES,
         "surgeryNodes": [list(c) for c in SURGERY_NODE_CASES],
         "surgeryEdges": [list(c) for c in SURGERY_EDGE_CASES],
+        "afterNodes": [list(c) for c in AFTER_NODE_CASES],
+        "afterEdges": [list(c) for c in AFTER_EDGE_CASES],
     }), encoding="utf-8")
     done = subprocess.run(
         [NODE, str(runner), str(VISUAL_JS), str(cases)],
@@ -215,6 +256,8 @@ def test_node_rules_match_python(js_results, index):
         "breath": node_breath_ms(node, vulns),
         "urgent": node_urgent(node, vulns),
         "assumed": node_assumed(node),
+        "worst": worst_severity(node, vulns),
+        "severity": severity_text(node, vulns),
     }
 
 
@@ -246,4 +289,25 @@ def test_surgery_edge_rules_match_python(js_results, index):
     assert js_results["surgeryEdges"][index] == {
         "kind": surgery_edge_kind(edge, result),
         "classes": surgery_edge_classes(edge, result),
+    }
+
+
+@pytest.mark.parametrize("index", range(len(AFTER_NODE_CASES)))
+def test_after_node_rules_match_python(js_results, index):
+    """**Validates: Requirements 7.7**"""
+    node, response = AFTER_NODE_CASES[index]
+    assert js_results["afterNodes"][index] == {
+        "kind": after_node_kind(node, response),
+        "classes": after_node_classes(node, response),
+        "version": after_version(node["id"], response),
+    }
+
+
+@pytest.mark.parametrize("index", range(len(AFTER_EDGE_CASES)))
+def test_after_edge_rules_match_python(js_results, index):
+    """**Validates: Requirements 7.7**"""
+    edge, response = AFTER_EDGE_CASES[index]
+    assert js_results["afterEdges"][index] == {
+        "kind": after_edge_kind(edge, response),
+        "classes": after_edge_classes(edge, response),
     }

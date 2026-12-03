@@ -129,6 +129,36 @@ async def test_static_assets_are_served(client, path, content_type):
     assert content_type in res.headers["content-type"]
 
 
+async def test_page_has_a_favicon_served_from_self(client, page):
+    """P2-02: an SVG coffin from /static, allowed by the CSP's default-src 'self'."""
+    assert '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">' in page
+    res = await client.get("/static/favicon.svg")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("image/svg+xml")
+    svg = res.text
+    assert "<script" not in svg and not re.search(r"\son[a-z]+\s*=", svg) and "style" not in svg
+
+
+async def test_favicon_ico_answers_with_the_svg_so_the_console_has_no_404(client):
+    """Browsers ask for /favicon.ico on their own; the route serves app/static/favicon.svg."""
+    res = await client.get("/favicon.ico")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("image/svg+xml")
+    assert res.content == (STATIC / "favicon.svg").read_bytes()
+    assert "default-src 'self'" in res.headers["content-security-policy"]
+
+
+async def test_legend_folds_to_a_one_line_key(page):
+    """P1-07: open on the cold slab; app.js folds it after a load (test_patient_view_js.py)."""
+    assert '<details id="legend-details" open>' in page
+    assert re.search(r'<summary id="legend-summary"><h2 id="legend-title">Legend</h2>'
+                     r'<span class="legend-gist">[^<]+</span></summary>', page)
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    assert ".legend details[open] .legend-gist { display: none; }" in css
+    assert "body.legend-collapsed { grid-template-columns: minmax(0, 1fr) auto; }" in css
+    assert "height: max(480px, calc(100vh - 20rem));" in css
+
+
 async def test_page_links_only_assets_that_exist(client, page):
     for path in re.findall(r'(?:href|src)="(/static/[^"]+)"', page):
         assert (await client.get(path)).status_code == 200, path

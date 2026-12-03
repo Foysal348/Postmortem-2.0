@@ -8,7 +8,7 @@ Feature: postmortem, Property 5: Conflict detection agrees with the reference sp
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from hypothesis import given, settings, strategies as st
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -23,7 +23,7 @@ from app.models import (
     ParsedRequirement,
 )
 
-_NOW = datetime(2026, 1, 1)
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 @st.composite

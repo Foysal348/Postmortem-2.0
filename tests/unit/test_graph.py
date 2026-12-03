@@ -1,6 +1,6 @@
 """Unit tests for app/graph.py declared graph builder (R3.1-R3.3, R2.11). No network."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from packaging.markers import default_environment
 
@@ -28,7 +28,7 @@ def req(name: str, spec: str = "", pinned: bool = True) -> ParsedRequirement:
 
 
 def ev(src=EvidenceSource.PYPI_JSON) -> Evidence:
-    return Evidence(source=src, url="https://pypi.org/x", fetched_at=datetime.now())
+    return Evidence(source=src, url="https://pypi.org/x", fetched_at=datetime.now(timezone.utc))
 
 
 def edge(src: str, tgt: str, spec: str = "", marker=None) -> DependencyEdge:

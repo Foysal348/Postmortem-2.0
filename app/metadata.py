@@ -49,6 +49,73 @@ HTTP_TIMEOUT = 10
 # Format: "Requires-Dist: name[extras] specifier [; marker]"
 REQUIRES_DIST_REGEX = re.compile(r"^Requires-Dist:\s*(.+)$", re.IGNORECASE)
 
+# R11.4: wheel and PEP 658 .metadata downloads. Anyone can publish to PyPI, so the
+# files are untrusted input: one host only, streamed with byte caps, and a METADATA
+# zip entry is size-checked before it is read. Each refusal is an Unknown reason.
+ALLOWED_DOWNLOAD_HOST = "files.pythonhosted.org"
+MAX_WHEEL_BYTES = 64 * 1024 * 1024  # a whole wheel, as downloaded (decoded bytes)
+MAX_METADATA_FILE_BYTES = 2 * 1024 * 1024  # the PEP 658 <wheel url>.metadata file
+MAX_METADATA_ENTRY_BYTES = 2 * 1024 * 1024  # the .dist-info/METADATA entry in the zip
+
+
+class _Refused(Exception):
+    """A download or zip entry was refused (R11.4); the message is the Unknown reason."""
+
+
+def _mb(n: int) -> str:
+    mb = 1024 * 1024
+    return f"{n // mb} MB" if n % mb == 0 else f"{n} bytes"
+
+
+def _check_download_url(url: str) -> None:
+    """Allow only https://files.pythonhosted.org/... (default port, no user info)."""
+    try:
+        parsed = urlparse(url)
+        host, port = parsed.hostname, parsed.port
+    except ValueError:
+        raise _Refused("Refused download from an unparseable URL")
+    if (
+        parsed.scheme != "https"
+        or host != ALLOWED_DOWNLOAD_HOST
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        shown = host or "an unparseable URL"
+        if host and parsed.scheme != "https":
+            shown = f"{host} (not https)"
+        raise _Refused(f"Refused download from {shown}")
+
+
+async def _download_capped(
+    http_client: httpx.AsyncClient, url: str, cap: int, what: str, raise_for_status: bool
+) -> Optional[bytes]:
+    """
+    Stream one file and stop as soon as it passes `cap` bytes (R11.4).
+
+    Returns the body, or None for a non-200 answer when raise_for_status is False.
+    A declared or actual size over the cap raises _Refused; the rest of the body is
+    never read.
+    """
+    _check_download_url(url)
+    too_big = f"Refused {what} over {_mb(cap)}"
+    async with http_client.stream("GET", url) as response:
+        if response.status_code != 200:
+            if raise_for_status:
+                response.raise_for_status()
+            return None
+        declared = response.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > cap:
+            raise _Refused(too_big)
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > cap:
+                raise _Refused(too_big)
+            chunks.append(chunk)
+    return b"".join(chunks)
+
 
 class _FallThrough:
     """Stage 1 found no requires_dist: carries the release JSON on to Stage 2."""
@@ -346,22 +413,29 @@ async def _read_wheel_metadata(
     lists its sha256 under "core-metadata". That file is a few KB instead of a wheel of
     several MB. It is used only when its sha256 matches; otherwise the wheel itself is
     downloaded and METADATA is read from the zip. Package code is never executed.
+
+    Both downloads go only to files.pythonhosted.org and are streamed with a byte cap
+    (R11.4); a refusal raises _Refused, which the caller turns into an Unknown reason.
     """
     wheel_url = str(item["url"])
+    _check_download_url(wheel_url)
     expected = _core_metadata_sha256(item)
     if expected:
         meta_url = wheel_url + ".metadata"
-        response = await http_client.get(meta_url)
-        if response.status_code == 200:
-            body = response.content
-            if hashlib.sha256(body).hexdigest() == expected.lower():
-                try:
-                    return body.decode("utf-8"), meta_url
-                except UnicodeDecodeError:
-                    pass
-    wheel_response = await http_client.get(wheel_url)
-    wheel_response.raise_for_status()
-    return _extract_metadata_from_wheel(wheel_response.content, package_name, version), wheel_url
+        body = await _download_capped(
+            http_client, meta_url, MAX_METADATA_FILE_BYTES, "METADATA file", raise_for_status=False
+        )
+        if body is not None and hashlib.sha256(body).hexdigest() == expected.lower():
+            try:
+                return body.decode("utf-8"), meta_url
+            except UnicodeDecodeError:
+                pass
+    wheel_bytes = await _download_capped(
+        http_client, wheel_url, MAX_WHEEL_BYTES, "wheel download", raise_for_status=True
+    )
+    if wheel_bytes is None:
+        return None, wheel_url
+    return _extract_metadata_from_wheel(wheel_bytes, package_name, version), wheel_url
 
 
 async def _stage2_wheel_metadata(
@@ -405,9 +479,14 @@ async def _stage2_wheel_metadata(
                 # without building the package, so it stays Unknown (R2.3).
                 return None
 
-            metadata_text, evidence_url = await _read_wheel_metadata(
-                item, package_name, version, http_client
-            )
+            try:
+                metadata_text, evidence_url = await _read_wheel_metadata(
+                    item, package_name, version, http_client
+                )
+            except _Refused as refused:
+                # R11.4: never cached, so a later fix on PyPI's side is picked up.
+                # Evidence is the PyPI JSON that listed the file, not the refused URL.
+                return _unknown(package_name, version, url, str(refused))
             if metadata_text is None:
                 # A wheel was listed but unreadable / has no METADATA: Unknown, never healthy
                 return _unknown(package_name, version, evidence_url, "wheel METADATA unreadable")
@@ -465,7 +544,23 @@ def _extract_metadata_from_wheel(
 
     Returns:
         METADATA file content as string, or None if not found
+
+    Raises:
+        _Refused: the METADATA entry is over MAX_METADATA_ENTRY_BYTES (R11.4)
     """
+
+    def read_capped(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> str:
+        # R11.4: check the declared size first, then read at most cap + 1 bytes so a
+        # lying header (zip bomb) cannot inflate past the cap either.
+        too_big = f"Refused METADATA entry over {_mb(MAX_METADATA_ENTRY_BYTES)}"
+        if info.file_size > MAX_METADATA_ENTRY_BYTES:
+            raise _Refused(too_big)
+        with zf.open(info) as handle:
+            data = handle.read(MAX_METADATA_ENTRY_BYTES + 1)
+        if len(data) > MAX_METADATA_ENTRY_BYTES:
+            raise _Refused(too_big)
+        return data.decode("utf-8")
+
     try:
         with zipfile.ZipFile(io.BytesIO(wheel_bytes)) as zf:
             # Find the .dist-info directory
@@ -473,14 +568,14 @@ def _extract_metadata_from_wheel(
             normalized_name = canonicalize_name(package_name).replace("-", "_")
 
             # Try to find METADATA in any .dist-info directory
-            for name in zf.namelist():
-                if ".dist-info/METADATA" in name:
-                    return zf.read(name).decode("utf-8")
+            for info in zf.infolist():
+                if ".dist-info/METADATA" in info.filename:
+                    return read_capped(zf, info)
 
             # Also try with the exact normalized name
             metadata_path = f"{normalized_name}-{version}.dist-info/METADATA"
             if metadata_path in zf.namelist():
-                return zf.read(metadata_path).decode("utf-8")
+                return read_capped(zf, zf.getinfo(metadata_path))
 
             return None
 

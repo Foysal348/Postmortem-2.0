@@ -7,11 +7,16 @@ Simple API (PEP 691) is answered from SIMPLE below. No live network.
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
 from app.cache import Cache
-from app.main import create_app
+from app.main import MAX_OPERATIONS, MAX_OPERATIONS_BODY_BYTES, SAMPLE_PATH, create_app
+from app.models import Operation
+from app.surgery import plans
+from app.surgery.operations import build_edited_manifest
 from app.surgery.versions import TARGET_TAGS, summarize
 from tests.unit.test_api import make_handler
 
@@ -192,12 +197,16 @@ async def test_suggest_notes_packages_whose_versions_could_not_be_listed(make_cl
 # --- plans ------------------------------------------------------------------------
 
 
-async def test_demo_patient_gets_plans_a_and_b(make_client):
+async def test_demo_patient_gets_plans_a_b_and_c(make_client):
+    """The candidate operations offered for side-by-side comparison (at most three).
+
+    **Validates: Requirements 7.5**
+    """
     client, pid = await make_client()
     body = (await client.get(f"/api/patients/{pid}/plans")).json()
     assert body["demo"] is True
-    assert [p["id"] for p in body["plans"]] == ["A", "B"]
-    a, b = body["plans"]
+    assert [p["id"] for p in body["plans"]] == ["A", "B", "C"]
+    a, b, _ = body["plans"]
     assert a["operations"][0] == {"kind": "set_pin", "package": "urllib3", "new_spec": "==1.23"}
     assert b["operations"][0] == {"kind": "set_pin", "package": "requests", "new_spec": "==2.20.0"}
     assert a["operations"][1:] == b["operations"][1:] == [
@@ -206,6 +215,37 @@ async def test_demo_patient_gets_plans_a_and_b(make_client):
     ]
 
 
+async def test_plan_c_modernises_every_line_but_chardet_within_the_limits(make_client):
+    """Plan C: set_pin only, one per manifest line except chardet, within MAX_OPERATIONS
+    and the body cap, and honest about what a constraint pass does not cover.
+
+    **Validates: Requirements 7.1, 7.5**
+    """
+    client, pid = await make_client()
+    c = (await client.get(f"/api/patients/{pid}/plans")).json()["plans"][2]
+    ops = c["operations"]
+    assert c["id"] == "C" and len(ops) == MAX_OPERATIONS
+    assert all(op["kind"] == "set_pin" and op["new_spec"].startswith("==") for op in ops)
+    assert {op["package"] for op in ops} == {"flask", "werkzeug", "jinja2", "markupsafe", "itsdangerous", "click",
+                                             "requests", "urllib3", "certifi", "idna"}
+    assert len(json.dumps({"operations": ops})) < MAX_OPERATIONS_BODY_BYTES
+    assert "Flask 0.12" in c["description"] and "not tested" in c["description"]
+    assert "very likely need changes" in c["description"]
+    # The exact edit: ten rewritten lines, chardet and the comment untouched (R7.1).
+    edited = build_edited_manifest(SAMPLE_PATH.read_text(encoding="utf-8"), [Operation.model_validate(o) for o in ops])
+    lines = edited.text.splitlines()
+    assert lines[0].startswith("#") and lines[10] == "chardet==3.0.4"
+    assert lines[1] == "Flask==3.1.3" and lines[8] == "urllib3==2.8.0" and lines[11] == "idna==3.20"
+    # The live evidence is recorded with the plan.
+    for fact in ("3 Dec 2026", "The patient survives", "Constraints satisfied - runtime not tested",
+                 "10 changed lines", "45 before -> 0 after", "resolver 8.7 s"):
+        assert fact in plans.__doc__, fact
+
+
 async def test_other_patients_get_no_plans(make_client):
+    """No recorded plans to compare outside the demo patient.
+
+    **Validates: Requirements 7.5**
+    """
     client, pid = await make_client(text="click==6.7\n")
     assert (await client.get(f"/api/patients/{pid}/plans")).json() == {"patient_id": pid, "demo": False, "plans": []}

@@ -8,7 +8,7 @@ Feature: postmortem, Property 6: an Unknown node never receives a healthy status
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from hypothesis import given, settings, strategies as st
 
@@ -31,7 +31,7 @@ FAILURES = [
     "No wheel found on PyPI",
 ]
 
-_NOW = datetime(2026, 1, 1)
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def _evidence(source: EvidenceSource = EvidenceSource.PYPI_JSON) -> Evidence:

@@ -49,12 +49,12 @@ process.stdout.write(JSON.stringify(out));
 DEMO_NODES = [
     ("flask", "0.12.2", "\u25cb Healthy"),
     ("werkzeug", "0.14.1", "\u25cb Healthy"),
-    ("jinja2", "2.10", "\u2623 Vulnerable"),
+    ("jinja2", "2.10", "\u2623 Vulnerable: HIGH"),
     ("markupsafe", "1.0", "? Unknown"),
     ("itsdangerous", "0.24", "? Unknown"),
     ("click", "6.7", "\u25cb Healthy"),
-    ("requests", "2.19.0", "\u2716 Conflict + findings"),
-    ("urllib3", "1.24.1", "\u2716 Conflict + findings"),
+    ("requests", "2.19.0", "\u2716 Conflict + \u2623 findings: HIGH"),
+    ("urllib3", "1.24.1", "\u2716 Conflict + \u2623 findings: severity unknown"),
     ("certifi", "2018.4.16", "\u25cb Healthy"),
     ("chardet", "3.0.4", "\u25cb Healthy"),
     ("idna", "2.6", "\u25cb Healthy"),
@@ -64,7 +64,9 @@ DEMO_EDGES = [
     ("jinja2", "markupsafe"), ("requests", "certifi"), ("requests", "chardet"), ("requests", "idna"),
 ]
 TORN = ["torn: needs <1.24,>=1.21.1", "pinned 1.24.1"]
-STATUS_LINES = ["\u25cb Healthy", "\u2623 Vulnerable", "? Unknown", "\u2716 Conflict + findings"]
+# Second label lines as graph.js builds them, one per kind (R9.4: the worst known
+# severity is text). The demo cases above carry the longest real line.
+STATUS_LINES = ["\u25cb Healthy", "\u2623 Vulnerable: MODERATE", "? Unknown", "\u2716 Conflict + \u2623 findings: HIGH"]
 
 DESKTOP = {"width": 1100, "height": 760}
 WIDE = {"width": 1280, "height": 820}

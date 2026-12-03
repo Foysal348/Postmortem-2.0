@@ -35,6 +35,10 @@
     "17.5 Write property tests P15 (assumed never healthy) and P17 (depth and count caps)": {
       "status": "passed",
       "lastRunTimestamp": 1796182059057
+    },
+    "14.3 Write property test P7: operation diff application is exact": {
+      "status": "passed",
+      "lastRunTimestamp": 1796263077123
     }
   },
   "executionHistory": {
@@ -767,6 +771,206 @@
         "executionId": "6fd2df92-1632-4aaf-8e43-7ef666d4c1ca",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796184254353
+      }
+    ],
+    "18.1 Public deployment hardening in main.py and metadata.py": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796258047613
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796260129079
+      }
+    ],
+    "18.3 Report: no autolinked non-https URLs": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796258059970
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796260129402
+      }
+    ],
+    "18.7 Missing tests": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796258060189
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796262428772
+      }
+    ],
+    "18.9 Kiro evidence: steering, hooks, extras": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796258060325
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796262429244
+      }
+    ],
+    "18.2 Surgery correctness: exact diff, duplicates, inconclusive outcome": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796262551479
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796264557955
+      }
+    ],
+    "18.4 Graph hierarchy, severity as text, layout": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796262551591
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796264558528
+      }
+    ],
+    "18.5 Journey and copy": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796265643467
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796267211859
+      }
+    ],
+    "18.6 Plan C and the after-state overlay": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796267214067
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796269041420
+      }
+    ],
+    "18.8 Upgrade the app's own vulnerable dependencies": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796269043667
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796271441381
+      }
+    ],
+    "18.10 Documentation and submission text": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796272008632
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274667406
+      }
+    ],
+    "18. Round-2 review fixes (all 47 items in docs/reviews/round2/priority-list.md)": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274669824
+      }
+    ],
+    "2.2 Write property test P1: name normalization is idempotent": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274670922
+      }
+    ],
+    "2.3 Write property test P2: the validator never accepts a dangerous line": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274671836
+      }
+    ],
+    "2.4 Write property test P9: the narrow-grammar parser round-trips": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274672784
+      }
+    ],
+    "2.5 Write property test P10: duplicate detection keys on canonical names": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274673437
+      }
+    ],
+    "2.6 Write unit tests for R1.3 size and line limit boundaries": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274674116
+      }
+    ],
+    "4.4 Write property test P14: any external-service failure yields a result without raising": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796274675010
+      }
+    ],
+    "4.5 Write integration tests for R2.1–R2.3 metadata recovery with recorded fixtures": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796275084017
+      }
+    ],
+    "1.3 Write unit tests verifying models import, load, and enum invariants": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796275303996
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796278349602
+      }
+    ],
+    "18.11 Enforce model invariants found by task 1.3": [
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796278571213
+      },
+      {
+        "executionId": "975f2ec7-1c63-4d82-b2d0-c8db13f5d7f6",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796281301179
       }
     ]
   }

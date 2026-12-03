@@ -12,7 +12,7 @@ names are never touched.
 
 from __future__ import annotations
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from packaging.utils import canonicalize_name
 
@@ -49,15 +49,23 @@ operation = st.one_of(
 )
 
 
+FLASK = "Flask; python_version >= '3.6'  # pinned in 2018"
+REQUESTS = 'requests[socks,security]; sys_platform == "win32"  # see ticket #42'
+
+
 @settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(original=manifest, ops=st.lists(operation, max_size=4))
+# Round-2 counterexample (judge-C B1): difflib anchored on the repeated block and
+# reported the untouched Flask and requests lines as removed and re-added.
+@example(original="\n".join([FLASK, REQUESTS, "urllib3", FLASK, REQUESTS, FLASK]),
+         ops=[Operation(kind="remove_pin", package="urllib3")])
 def test_applying_the_diff_yields_the_edited_manifest_exactly(original, ops):
     try:
         edited = build_edited_manifest(original, ops)
     except OperationError:
         return  # e.g. remove_pin of an unlisted package: refused, nothing to diff
 
-    diff = compute_diff(original, edited.text)
+    diff = compute_diff(original, edited)
     assert apply_diff(original, diff, trailing=edited.text.endswith(("\n", "\r"))) == edited.text
 
     old_lines, new_lines = original.splitlines(), edited.text.splitlines()

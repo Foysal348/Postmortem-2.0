@@ -10,7 +10,7 @@ and records sharing any alias id collapse into one finding.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import networkx as nx
 from hypothesis import given, settings, strategies as st
@@ -33,7 +33,7 @@ SEVERITIES = [
     ("severity unknown", "none"),
 ]
 
-_NOW = datetime(2026, 1, 1)
+_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def _advisory(osv_id: str, aliases: list[str], severity: tuple[str, str]) -> Advisory:

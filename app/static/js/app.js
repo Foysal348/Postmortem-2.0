@@ -16,6 +16,8 @@
  *                                          requirements, errors}
  * and "postmortem:patient-cleared" when the user goes back to the cold slab.
  * window.PostMortem.announce(text) speaks through the page's aria-live region.
+ * window.PostMortem.goToTheatre() scrolls to the operating theatre and focuses its
+ * title (the call to action under the graph and the drawer both use it).
  * The POST /api/patients response (requirements, errors) is also kept in
  * sessionStorage under "postmortem:patient:<id>".
  */
@@ -26,6 +28,7 @@
   var GRAPH_TIMEOUT_MS = 150000;
   var DEMO_NAME = "Demo patient \u00b7 legacy_flask_requests.txt";
   var STATUS_ORDER = ["conflict", "vulnerable", "unknown", "unpinned-ok", "healthy"];
+  var ZERO_CHIPS = ["conflict", "unknown"];   // statuses whose chip still shows at 0
   var LOADING_LINES = [
     "Exhuming metadata from PyPI\u2026",
     "Reading wheel METADATA by candlelight\u2026",
@@ -139,6 +142,10 @@
 
   // ---------- top bar ----------
 
+  // A zero chip is shown only where zero answers a question the user asks first
+  // (P2-01): "0 Conflict" (no torn artery in the declared graph) and "0 Unknown"
+  // (every organ has evidence). "0 Vulnerable", "0 Healthy" and "0 Unpinned, assumed
+  // OK" are hidden: they are noise, and "0 Vulnerable" could read as a clean bill.
   function renderChips(payload) {
     var list = $("status-chips");
     list.replaceChildren();
@@ -147,6 +154,7 @@
     STATUS_ORDER.forEach(function (status) {
       var entry = VL.nodes[status];
       var n = Number(counts[status] || 0);
+      if (n === 0 && ZERO_CHIPS.indexOf(status) === -1) return;
       var li = document.createElement("li");
       li.className = "chip chip-" + status;
       var glyph = document.createElement("span");
@@ -160,6 +168,62 @@
       li.append(glyph, num, word);
       list.append(li);
     });
+  }
+
+  // ---------- legend ----------
+
+  // The legend is open on the cold slab and folds to its title once a patient loads,
+  // so the graph gets the width (P1-07). Once the user opens or closes it themselves,
+  // the page leaves it as they set it for the rest of the session.
+  var legendTouched = false;
+
+  function syncLegendClass() {
+    document.body.classList.toggle("legend-collapsed", !$("legend-details").open);
+  }
+
+  function setLegendOpen(open) {
+    if (legendTouched) return;
+    $("legend-details").open = open;
+    syncLegendClass();
+  }
+
+  // ---------- the next step after a load (P1-05) ----------
+
+  // Scrolls to the operating theatre and focuses its title; no smooth scroll under
+  // reduced motion.
+  function goToTheatre() {
+    var target = $("theatre-title");
+    if (target.scrollIntoView) target.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
+    target.focus({ preventScroll: true });
+  }
+
+  // A call to action from the payload: a button to the theatre only when there is a
+  // torn artery or a known OSV finding; otherwise a calm line that is not a clean bill.
+  function renderNextStep(payload) {
+    var box = $("journey-next");
+    if (!payload) { box.hidden = true; return; }
+    var conflicts = Array.isArray(payload.conflicts) ? payload.conflicts : [];
+    var nodes = Array.isArray(payload.nodes) ? payload.nodes : [];
+    var infected = nodes.filter(hasFindings).length;
+    var fog = Number((payload.summary && payload.summary.unknown_count) || 0);
+    var text;
+    if (conflicts.length) {
+      var c = conflicts[0] || {};
+      text = plural(conflicts.length, "torn artery", "torn arteries") +
+        (conflicts.length === 1 ? " (" + c.requirer + " \u2192 " + c.required + ")" : "") +
+        (infected ? " and " + plural(infected, "organ", "organs") + " with known OSV findings" : "") +
+        ". Next: open a torn artery\u2019s organ to read the evidence, then plan a cure in the operating theatre below.";
+    } else if (infected) {
+      text = plural(infected, "organ has", "organs have") + " known OSV findings. Next: open an infected organ " +
+        "to read its records, then rehearse an upgrade in the operating theatre below.";
+    } else {
+      text = "No torn artery and no known OSV finding in the declared graph" +
+        (fog ? "; " + plural(fog, "organ is", "organs are") + " in the fog and cannot be judged" : "") +
+        ". That is not a guarantee. The operating theatre below can still rehearse a change.";
+    }
+    setText($("journey-next-text"), text);
+    $("go-theatre").hidden = !(conflicts.length || infected);
+    box.hidden = false;
   }
 
   // ---------- screens and messages ----------
@@ -258,6 +322,13 @@
   function showRejection(status, body) {
     var errors = body && Array.isArray(body.errors) ? body.errors : [];
     var text;
+    if (status === 429) {
+      // Rate limit (R11.3): the server's own sentence says how long to wait.
+      text = body && typeof body.detail === "string" ? body.detail
+        : "Too many patients from your address in the last minute. Wait a minute, then try again.";
+      showLandingMessage(text, [], "Wait, then " + AGAIN);
+      return;
+    }
     if (status === 413) text = "That patient is too heavy for the slab: the server refuses files over 64 KB.";
     else if (status === 400) text = "The ghosts refused this manifest as a whole.";
     else if (status === 422) text = "No line in this manifest could be examined.";
@@ -328,6 +399,12 @@
       failLoading("This patient is no longer on the slab. The server forgets patients when it restarts.", false);
       return;
     }
+    if (res.status === 429) {
+      // All analysis slots are busy (R11.3); retrying in a few seconds is the cure.
+      failLoading(payload && typeof payload.detail === "string" ? payload.detail
+        : "Other autopsies are already underway; try again in a few seconds.", true);
+      return;
+    }
     if (!res.ok || !payload || !Array.isArray(payload.nodes)) {
       failLoading("The server answered with HTTP " + res.status + " instead of an autopsy.", true);
       return;
@@ -354,6 +431,7 @@
 
     renderChips(payload);
     setEcg(ecg, payload);
+    renderNextStep(payload);
     setText($("graph-label"), payload.graph_label || "");
     setText($("patient-summary"),
       plural(Number(summary.node_count || 0), "organ", "organs") + " and " +
@@ -372,6 +450,7 @@
     }
 
     show("patient");
+    setLegendOpen(false);
     announce("Autopsy complete for " + state.patientName + ". " +
       STATUS_ORDER.map(function (s) { return Number(counts[s] || 0) + " " + VL.nodes[s].label.toLowerCase(); }).join(", ") +
       ". Heart monitor: " + VL.ecg[ecg].label + ". Declared graph, not a resolver result.");
@@ -392,10 +471,12 @@
     window.PostMortem.current = null;
     document.dispatchEvent(new CustomEvent("postmortem:patient-cleared"));
     renderChips(null);
+    renderNextStep(null);
     setEcg("idle", null);
     setText($("patient-name"), "No patient on the slab");
     hideLandingMessage();
     show("landing");
+    setLegendOpen(true);
     announce("The slab is cold again. Click " + quoted("Summon the demo patient") + " or drop a requirements.txt.");
   }
 
@@ -444,6 +525,11 @@
     window.addEventListener("dragover", function (e) { e.preventDefault(); });
     window.addEventListener("drop", function (e) { e.preventDefault(); });
 
+    // A click on the summary (keyboard Enter or Space fires it too) is the user's choice.
+    $("legend-summary").addEventListener("click", function () { legendTouched = true; });
+    $("legend-details").addEventListener("toggle", syncLegendClass);
+
+    $("go-theatre").addEventListener("click", goToTheatre);
     $("retry").addEventListener("click", function () { loadPatient(); });
     $("back-from-loading").addEventListener("click", reset);
     $("new-patient").addEventListener("click", reset);
@@ -455,6 +541,7 @@
     ecgStateFor: ecgStateFor,
     reducedMotion: reducedMotion,
     announce: announce,
+    goToTheatre: goToTheatre,
     // The operating theatre shows its own result on the monitor, then hands it back.
     setMonitor: function (stateKey, detail) { setEcg(stateKey, detail || ""); },
     restoreMonitor: function () { setEcg(state.payload ? ecgStateFor(state.payload) : "idle", state.payload); },

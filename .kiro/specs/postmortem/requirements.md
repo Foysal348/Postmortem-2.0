@@ -13,7 +13,7 @@ The system follows four non-negotiable principles:
 
 This document specifies the **P0 (must-ship) scope** for the initial build (R1-R6, R9). **R7 (Simulation)** and **R8 (Surgical Report)** are P1 requirements, recorded here so tests and tasks can reference them, but deferred to separate later tasks and NOT part of the initial build. **P2 items** (GitHub URL scanning, npm, automatic code fixing, accounts, AI chat) are out of scope.
 
-Requirements use EARS patterns and carry stable IDs (R1.x through R9.x) referenced by tests and tasks. Correctness properties P1-P8 are validated with property-based tests (Hypothesis).
+Requirements use EARS patterns and carry stable IDs (R1.x through R11.x) referenced by tests and tasks. Correctness properties P1-P17 are validated with property-based tests (Hypothesis).
 
 ## Glossary
 
@@ -171,6 +171,8 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R7.3** IF the resolver fails, THEN THE PostMortem System SHALL display the resolver's conflict message.
 - **R7.4** WHEN the resolver succeeds, THE PostMortem System SHALL display resolved versions, OSV findings before versus after, and the label "Constraints satisfied - runtime not tested".
 - **R7.5** THE PostMortem System SHALL compare up to three candidate operations side by side.
+- **R7.6** IF the resolver did not finish (timeout, failed to start, network or index error), THEN THE PostMortem System SHALL report the surgery as inconclusive, never as "The patient dies on the table", SHALL NOT add a hint it has no evidence for, and SHALL NOT cache the result.
+- **R7.7** WHEN a surgery has been rehearsed, THE PostMortem System SHALL show its after state on the graph (organs whose version would change and conflicts the edit would close) as an overlay that is clearly marked as a simulation.
 
 ### Requirement 8: Surgical Report (R8)
 
@@ -197,6 +199,7 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R9.1** THE PostMortem System SHALL encode every visual effect from data, following the Visual Language table above.
 - **R9.2** THE PostMortem System SHALL respect `prefers-reduced-motion` and keep text contrast at or above 4.5:1.
 - **R9.3** THE PostMortem System SHALL be fully operable with keyboard only.
+- **R9.4** THE PostMortem System SHALL show every encoded value (including the worst OSV severity) as text as well as by motion or colour, so a still frame or reduced motion loses no information.
 
 ### Requirement 10: Assumed-latest versions (R10)
 
@@ -212,6 +215,21 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R10.4** THE PostMortem System SHALL never give an organ with an Assumed version the healthy status. Its best status is "unpinned-ok", styled between healthy and unknown and explained in the legend.
 - **R10.5** THE PostMortem System SHALL expand Assumed versions to at most 3 levels of transitive dependencies and at most 60 Assumed packages per patient. Packages beyond either limit, and packages for which no Assumed version can be chosen, SHALL stay Unknown with the reason shown.
 - **R10.6** WHEN the demo sample or a 30-line unpinned manifest is analysed with a cold cache, THE PostMortem System SHOULD finish the analysis in under 10 seconds.
+
+### Requirement 11: Public deployment hardening (R11)
+
+**Scope:** P1, round-2 review fixes (added 2 Dec 2026)
+
+**User Story:** As the operator of a public demo, I want the expensive and network-facing parts bounded, so that one visitor cannot exhaust the free instance or deny the demo to the judges, and every security claim in the README is true.
+
+#### Acceptance Criteria
+
+- **R11.1** THE PostMortem System SHALL rate-limit `/operations` per client address, where the address is the one the hosting proxy appended, not a value the client can set.
+- **R11.2** THE PostMortem System SHALL cap the total number of resolver runs per minute, independent of client address.
+- **R11.3** THE PostMortem System SHALL limit concurrent cold analyses and rate-limit uploads per client address, answering 429 with `Retry-After` when a limit is hit.
+- **R11.4** THE PostMortem System SHALL download wheels only from `files.pythonhosted.org`, with a byte cap, and SHALL refuse a `METADATA` zip entry above a size cap.
+- **R11.5** THE PostMortem System SHALL send `Content-Security-Policy` and `X-Content-Type-Options: nosniff` on every response.
+- **R11.6** THE PostMortem System SHALL NOT turn a non-https URL into a link in any exported report, including by a renderer's bare-URL autolinking.
 
 ## Correctness Properties (Property-Based Tests)
 

@@ -191,6 +191,12 @@ def test_every_conflict_finding_unknown_and_evidence_url_appears_in_both():
     assert "Generated at: 2026-11-24T12:00:00Z (UTC)" in md
 
 
+def test_naive_generated_at_is_refused_not_guessed_as_utc():
+    """R2.12: build_report no longer stamps UTC onto a naive time; it refuses it."""
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build_report(make_payload(), None, NOW.replace(tzinfo=None))
+
+
 def test_json_parses_and_matches_the_model():
     report = build_report(make_payload(), make_surgery(), NOW)
     js = render_json(report)

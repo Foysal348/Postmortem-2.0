@@ -26,6 +26,15 @@ Sections:
 - surgery: what-if classes after POST /api/patients/{id}/force-remove, see
            surgery_node_kind() and surgery_edge_kind(). Nothing changes on the
            server; the page only redraws the declared graph.
+- after:   the after-state overlay (R7.7) after an Operate that passed the resolver,
+           see after_node_kind() and after_edge_kind(). Decided only from the POST
+           /operations response's resolution.resolved (the set pip accepted):
+           "changed" when pip picked another version than the organ shows,
+           "removed" when the organ is not in that set (for example after Remove pin),
+           "healed" for a torn artery whose two ends are both in that set. A pip
+           success means every installed package's requirements are met by the
+           installed set for the target, so that conflict is closed; no specifier is
+           re-evaluated here. A failed or inconclusive surgery gives no overlay.
 
 nodes[*].breath_ms is the organ's breathing period on the graph: a shorter period
 means a more urgent status. 0 means no breath: Unknown organs drift in fog instead.
@@ -36,6 +45,8 @@ severity, never like an emergency. Unpinned-ok organs breathe slowly, a little
 faster than healthy ones. Healthy organs are the calmest: the slowest
 period, a shallower breath on the graph and the dimmest styling, so the eye goes to
 conflicts and critical or high findings first (node_urgent marks those).
+Motion is never the only carrier: severity_text gives the worst known severity
+("HIGH", or "severity unknown") that node labels and the organ list print (R9.4).
 """
 
 from __future__ import annotations
@@ -62,11 +73,9 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "breath_ms": 9000,
             "glyph": "\u25cc",
             "legend": (
-                "Dashed, dim, slow breath: not healthy. The manifest does not pin it, so "
-                "the slab examined an assumed version (the newest release the declared "
-                "specifier allows). Metadata recovered, no conflict and no known OSV "
-                "record for that assumed version. pip may pick another version; not a "
-                "guarantee."
+                "Dashed and dim: not healthy. Not pinned, so the slab examined the newest "
+                "version the specifier allows and found no conflict and no known OSV "
+                "record. pip may pick another version; not a guarantee."
             ),
         },
         "vulnerable": {
@@ -78,9 +87,9 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "glyph": "\u2623",
             "legend": (
                 "Green infection glow: at least one known OSV finding for this exact "
-                "version. It breathes faster for a worse severity: critical and high "
-                "fast, moderate and low slower. A known OSV finding is not proof of "
-                "exploitability."
+                "version, and the label names the worst known severity. Critical and "
+                "high glow brighter and breathe faster. A known OSV finding is not proof "
+                "of exploitability."
             ),
         },
         "vulnerable-unknown-severity": {
@@ -111,7 +120,7 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "glyph": "?",
             "legend": (
                 "Fog - Unknown: no evidence. Metadata or OSV status could not be "
-                "recovered, or the package is unpinned."
+                "recovered, or no version could be assumed for an unpinned line."
             ),
         },
     },
@@ -120,16 +129,18 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "classes": ["has-findings"],
             "label": "Also infected",
             "legend": (
-                "Green ring around a conflict or unknown organ: it also has known OSV "
-                "findings. Not proof of exploitability."
+                "A conflict or unknown organ that also has known OSV findings: its label "
+                "adds \u2623 findings and the worst known severity. A conflict keeps its "
+                "red glow; an unknown organ gets a green ring. Not proof of "
+                "exploitability."
             ),
         },
         "has-findings-unknown-severity": {
             "classes": ["has-findings", "sev-unknown"],
             "label": "Also infected (severity unknown)",
             "legend": (
-                "Grey ring: a conflict or unknown organ whose known OSV findings give "
-                "no severity. Never treated as critical."
+                "The same when no finding gives a severity: the label says severity "
+                "unknown, and an unknown organ's ring is grey. Never treated as critical."
             ),
         },
         "assumed": {
@@ -205,6 +216,35 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "classes": ["fr-severed"],
             "label": "Severed vessel",
             "legend": "Dashed red vessel: a declared requirement on the removed package.",
+        },
+    },
+    "after": {
+        "changed": {
+            "classes": ["after-changed"],
+            "label": "New version (simulation)",
+            "legend": (
+                "Pale cyan outline and \u2192 version: the version pip picked in the last "
+                "Operate that passed. Constraints satisfied - runtime not tested; your "
+                "manifest is unchanged, and the status line still describes the "
+                "uploaded patient."
+            ),
+        },
+        "removed": {
+            "classes": ["after-removed"],
+            "label": "Not installed (simulation)",
+            "legend": (
+                "Ghosted organ or vessel: not in the set pip picked, for example after "
+                "Remove pin. Only pip's dry-run says so; nothing was uninstalled."
+            ),
+        },
+        "healed": {
+            "classes": ["after-healed"],
+            "label": "Closed artery (simulation)",
+            "legend": (
+                "Solid pale cyan vessel: a torn artery whose two packages are both in "
+                "the set pip accepted, so the resolver found versions that satisfy it. "
+                "Not proof the app runs."
+            ),
         },
     },
     "ecg": {
@@ -357,6 +397,23 @@ def worst_severity(
     return None
 
 
+def severity_text(
+    node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
+) -> Optional[str]:
+    """
+    The worst known OSV severity as text for labels (R9.4): the label ("HIGH"), or
+    "severity unknown" when the node has findings but none gives a known severity,
+    or None when it has no findings. A still frame or reduced motion then loses no
+    severity information.
+    """
+    worst = worst_severity(node, vulnerabilities)
+    if worst is not None:
+        return worst
+    if _has_findings(node) or node.get("status") == "vulnerable":
+        return SEVERITY_UNKNOWN
+    return None
+
+
 def node_breath_ms(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> int:
@@ -493,3 +550,74 @@ def surgery_edge_classes(
 ) -> list[str]:
     kind = surgery_edge_kind(edge, result)
     return [] if kind is None else list(VISUAL_LANGUAGE["surgery"][kind]["classes"])
+
+
+# --- after-state overlay (R7.7) ----------------------------------------------------
+
+
+def _after_resolved(response: Optional[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """resolution.resolved of a POST /operations response that passed, else None."""
+    if not isinstance(response, Mapping):
+        return None
+    resolution = response.get("resolution")
+    if not isinstance(resolution, Mapping) or resolution.get("ok") is not True:
+        return None
+    resolved = resolution.get("resolved")
+    if not isinstance(resolved, Mapping) or not resolved:
+        return None
+    return resolved
+
+
+def after_version(node_id: str, response: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The version pip picked for this organ, or None (no overlay, or not installed)."""
+    resolved = _after_resolved(response)
+    if resolved is None or not isinstance(node_id, str):
+        return None
+    version = resolved.get(node_id)
+    return version if isinstance(version, str) else None
+
+
+def after_node_kind(
+    node: Mapping[str, Any], response: Optional[Mapping[str, Any]]
+) -> Optional[str]:
+    """
+    Table key (VISUAL_LANGUAGE["after"]) for one node, "unchanged", or None when the
+    response gives no overlay (failed, inconclusive, or no resolved set).
+    """
+    resolved = _after_resolved(response)
+    if resolved is None:
+        return None
+    version = after_version(node.get("id"), response)
+    if version is None:
+        return "removed"
+    return "changed" if version != node.get("version") else "unchanged"
+
+
+def after_node_classes(
+    node: Mapping[str, Any], response: Optional[Mapping[str, Any]]
+) -> list[str]:
+    kind = after_node_kind(node, response)
+    entry = VISUAL_LANGUAGE["after"].get(kind) if kind is not None else None
+    return list(entry["classes"]) if entry else []
+
+
+def after_edge_kind(
+    edge: Mapping[str, Any], response: Optional[Mapping[str, Any]]
+) -> Optional[str]:
+    """
+    "removed" when either end is not in the resolved set, "healed" for a torn artery
+    with both ends in it, else "unchanged"; None when there is no overlay.
+    """
+    if _after_resolved(response) is None:
+        return None
+    if after_version(edge.get("source"), response) is None or after_version(edge.get("target"), response) is None:
+        return "removed"
+    return "healed" if edge.get("conflict") is True else "unchanged"
+
+
+def after_edge_classes(
+    edge: Mapping[str, Any], response: Optional[Mapping[str, Any]]
+) -> list[str]:
+    kind = after_edge_kind(edge, response)
+    entry = VISUAL_LANGUAGE["after"].get(kind) if kind is not None else None
+    return list(entry["classes"]) if entry else []

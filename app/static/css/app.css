@@ -315,9 +315,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .graph-wrap { min-width: 0; }
 .graph-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-bottom: 0.5rem; }
 .btn-small { padding: 0.35rem 0.8rem; font-size: 0.92rem; }
+/* Header, title, graph label and toolbar take about 19rem above the stage, so the
+   stage and the hint under it fit a 900 px tall window (P1-07). */
 .graph-stage {
   position: relative;
-  height: max(560px, calc(100vh - 12rem));
+  height: max(480px, calc(100vh - 20rem));
   overflow: hidden;
   border: 1px solid var(--slab-edge); border-radius: var(--radius);
   background:
@@ -329,7 +331,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .graph-hint { margin: 0.45rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
 
 .organ-panel {
-  max-height: calc(max(560px, calc(100vh - 12rem)) + 2.6rem);
+  max-height: calc(max(480px, calc(100vh - 20rem)) + 2.6rem);
   overflow: auto;
   padding: 0.75rem;
   background: rgba(0, 0, 0, 0.28);
@@ -406,8 +408,16 @@ a.btn { display: inline-block; text-decoration: none; }
 .legend summary { cursor: pointer; list-style: none; }
 .legend summary::-webkit-details-marker { display: none; }
 .legend summary h2 { display: inline; font-size: 1.7rem; }
-.legend summary::after { content: " \25BE"; color: var(--bone-dim); }
-.legend details:not([open]) summary::after { content: " \25B8"; }
+.legend summary h2::after { content: " \25BE"; color: var(--bone-dim); font-family: var(--font-body); font-size: 1.1rem; }
+.legend details:not([open]) summary h2::after { content: " \25B8"; }
+/* one-line key while the legend is folded */
+.legend-gist { display: block; margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
+.legend details[open] .legend-gist { display: none; }
+/* Folded after a patient loads (app.js): the legend column shrinks so the slab gets the width. */
+@media (min-width: 901px) {
+  body.legend-collapsed { grid-template-columns: minmax(0, 1fr) auto; }
+  body.legend-collapsed .legend { max-width: 12rem; }
+}
 .legend-intro { font-size: 0.9rem; color: var(--bone-dim); margin: 0.25rem 0 0; }
 .legend-list { list-style: none; margin: 0; padding: 0; }
 .legend-item { display: grid; grid-template-columns: 2.4rem 1fr; gap: 0.6rem; align-items: start; padding: 0.4rem 0; font-size: 0.9rem; border-bottom: 1px solid rgba(236, 228, 212, 0.06); }
@@ -497,6 +507,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .surgery-list:empty { display: none; }
 .surgery-incomplete { color: var(--amber); }
 .surgery-banner .next-step { font-size: 0.85rem; }
+/* After-state overlay (R7.7): the same strip in the pale cyan of "survives". */
+.after-banner { border: 2px solid var(--calm); background: rgba(8, 22, 26, 0.94); }
+.surgery-banner > #after-hide { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.after-title { color: var(--calm); }
+.after-honesty { font-weight: 600; color: var(--bone); }
 /* ---------- evidence drawer ---------- */
 
 .drawer {
@@ -565,6 +580,15 @@ a.btn { display: inline-block; text-decoration: none; }
 .swatch.fr-orphaned { border: 3px dashed var(--amber); }
 .swatch.fr-dimmed { opacity: 0.35; background: #e9e1cf; }
 .swatch.fr-severed { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 4px dashed var(--blood); }
+/* legend swatches for the after-state overlay (R7.7) */
+.swatch.after-changed { border: 4px solid var(--calm); background: #24202a; }
+.swatch.after-removed { opacity: 0.5; border-style: dashed; background: rgba(236, 228, 212, 0.08); }
+.swatch.after-healed { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 5px solid var(--calm); }
+/* organ list during the after-state overlay */
+.organ[data-after="changed"] { outline: 3px solid var(--calm); outline-offset: 1px; }
+.organ[data-after="changed"] .organ-surgery { color: var(--calm); }
+.organ[data-after="removed"] { border-style: dashed; }
+.organ[data-after="removed"] .organ-name { text-decoration: line-through; }
 
 /* ---------- operating theatre ---------- */
 
@@ -633,6 +657,18 @@ a.btn { display: inline-block; text-decoration: none; }
 .osv-changes, .resolved, .result-notes { margin: 0.2rem 0; padding-left: 1.2rem; font-size: 0.9rem; overflow-wrap: anywhere; }
 .resolved { font-family: var(--font-mono); font-size: 0.85rem; }
 .result-notes { color: var(--bone-dim); }
+ul.result-ops { margin: 0.3rem 0; padding-left: 1.2rem; }
+.verdict-findings { font-weight: 600; color: var(--ichor); }
+.theatre-results.compare > .compare-summary,
+.theatre-results.compare > .compare-report { grid-column: 1 / -1; }
+.compare-summary { margin: 0; font-weight: 600; color: var(--bone); }
+.compare-report { margin: 0; }
+.compare-report-hint { display: block; margin-top: 0.35rem; }
+
+/* call to action under the graph (P1-05) */
+.journey-next { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0.8rem 0 0; text-align: left; }
+.journey-next-text { margin: 0; flex: 1 1 24rem; color: var(--bone); }
+.drawer-go { margin: 0.6rem 0 0; }
 
 /* drawer: prepare an operation */
 .drawer-surgery { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid rgba(236, 228, 212, 0.12); }

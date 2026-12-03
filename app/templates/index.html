@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ name }} &middot; the autopsy table</title>
   <meta name="description" content="{{ tagline }}">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pirata+One&amp;family=Spectral:ital,wght@0,400;0,600;1,400&amp;display=swap">
@@ -96,6 +97,12 @@
               <p id="surgery-incomplete" class="surgery-incomplete" hidden></p>
               <p id="surgery-next" class="next-step"></p>
             </div>
+            <div id="after-banner" class="surgery-banner after-banner" hidden>
+              <p id="after-title" class="surgery-title after-title" tabindex="-1">After the surgery (simulation)</p>
+              <button id="after-hide" class="btn btn-bone btn-small" type="button">Show the patient as uploaded</button>
+              <p id="after-honesty" class="after-honesty">Constraints satisfied - runtime not tested. Your manifest is unchanged.</p>
+              <p id="after-text"></p>
+            </div>
             <div id="graph" class="graph-stage" role="img" aria-label="Dependency graph"></div>
           </div>
           <p class="graph-hint">Click an organ to open its evidence drawer. Drag to pan, scroll or pinch to zoom. On a keyboard, use the organ list.</p>
@@ -105,6 +112,10 @@
           <p class="organ-list-hint">Tab or the arrow keys move between packages. Press Enter (or click) to light one up on the slab and open its evidence drawer; Esc closes the drawer.</p>
           <ul id="organ-list" class="organ-list"></ul>
         </nav>
+      </div>
+      <div id="journey-next" class="journey-next" hidden>
+        <p id="journey-next-text" class="journey-next-text"></p>
+        <button id="go-theatre" class="btn btn-blood btn-small" type="button" hidden>Go to the operating theatre</button>
       </div>
       <div id="report" class="report-actions" hidden>
         <div class="actions">
@@ -151,8 +162,8 @@
 
   <aside class="legend" aria-labelledby="legend-title">
     <details id="legend-details" open>
-      <summary><h2 id="legend-title">Legend</h2></summary>
-      <p class="legend-intro">Every colour, ring and rhythm comes from the data. Faster breathing means a more urgent status: conflicts and critical or high findings breathe fastest and glow brightest, moderate and low findings slower, unknown severity slowest, and healthy organs stay dim and almost still. Unknown organs drift in fog instead of breathing. A dashed border means the version is assumed, not pinned; such an organ is at best &ldquo;unpinned, assumed OK&rdquo;, calmer than fog but never healthy. With reduced motion, the colours, shapes and labels carry the same information.</p>
+      <summary id="legend-summary"><h2 id="legend-title">Legend</h2><span class="legend-gist">Colour and shape show status, the label names it, fog means Unknown. Open for the key.</span></summary>
+      <p class="legend-intro">Colour, shape and label show each organ&rsquo;s status and its worst known severity; conflicts and critical or high findings breathe fastest and glow brightest, and healthy organs stay dim and almost still. Fog means no evidence; a dashed border means the version is assumed, not pinned, so the organ is never healthy. With reduced motion the labels still name every state and severity.</p>
       {% for key, title in legend_sections %}
       <h3>{{ title }}</h3>
       <ul class="legend-list legend-{{ key }}">
@@ -175,7 +186,8 @@
       <button id="drawer-close" class="btn btn-bone btn-small drawer-close" type="button">Close <span aria-hidden="true">(Esc)</span></button>
     </div>
     <p id="drawer-lede" class="drawer-lede"></p>
-    <div class="drawer-actions">
+    <div id="drawer-body" class="drawer-body"></div>
+    <div id="drawer-actions" class="drawer-actions">
       <button id="force-remove" class="btn btn-blood" type="button">Force remove (hypothetical)</button>
       <p class="hint">Cuts this organ out on paper only, to show which packages declare it. Nothing changes on the server or in your manifest.</p>
       <p id="force-remove-error" class="drawer-error" role="alert" hidden></p>
@@ -188,9 +200,10 @@
           <button id="add-remove-pin" class="btn btn-bone btn-small" type="button" disabled>Add &ldquo;Remove pin&rdquo; to the tray</button>
         </div>
         <p id="pin-note" class="hint"></p>
+        <p class="drawer-go"><button id="drawer-go-theatre" class="btn btn-bone btn-small" type="button">Go to the operating theatre</button></p>
+        <p class="hint">There, <strong>Suggest a cure</strong> fills the tray and <strong>Operate</strong> rehearses it with pip.</p>
       </div>
     </div>
-    <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
   <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>

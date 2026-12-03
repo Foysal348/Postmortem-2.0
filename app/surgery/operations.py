@@ -19,8 +19,14 @@ validator as an upload; an operation that would introduce a line the validator r
 raises OperationError. Nothing here touches the network or the filesystem.
 
 The diff lists every line of both versions in order (unchanged, removed, added) with
-1-based line numbers, as in a unified diff. apply_diff() rebuilds the edited text from
-the original plus the diff; Property 7 checks that this is always exact.
+1-based line numbers, as in a unified diff. It is built from what the operations did:
+build_edited_manifest records, for every output line, the original line it came from
+(None for an appended line), so a repeated line can never be matched to the wrong copy
+(P7 found difflib doing that). apply_diff() rebuilds the edited text from the original
+plus the diff; Property 7 checks that this is always exact.
+
+A package listed twice: set_pin rewrites every line of it (the later one stays the
+refused duplicate it already was), and remove_pin deletes every line of it.
 """
 
 from __future__ import annotations
@@ -57,6 +63,9 @@ class EditedManifest(BaseModel):
     requirements: list[ParsedRequirement]
     changed: bool
     notes: list[str] = Field(default_factory=list)
+    # For every line of `text`: the 0-based index of the original line it came from
+    # (kept, or rewritten in place by set_pin), or None for an appended line.
+    origin: Optional[list[Optional[int]]] = None
 
 
 # --- lines ----------------------------------------------------------------
@@ -136,24 +145,24 @@ def _check_spec(new_spec: Optional[str], package: str) -> str:
 # --- operations -----------------------------------------------------------
 
 
-def apply_operation(text: str, op: Operation, newline: Optional[str] = None) -> tuple[str, str]:
+def _apply(lines: list[str], origin: list[Optional[int]], trailing: bool, op: Operation,
+           newline: str) -> tuple[list[str], list[Optional[int]], bool, str, bool]:
     """
-    Apply one operation to the manifest text. Returns (new text, note).
+    Apply one operation to the lines. Returns (lines, origin, trailing, note, touched).
 
-    `newline` is the line ending of the original upload. build_edited_manifest passes
-    it so the style survives a step that empties the text (P7 found this: removing
-    the only line of a CRLF file and pinning it again produced LF).
+    `origin[k]` is the 0-based index of the original line that output line k came
+    from (kept or rewritten in place), or None for a line the edit appended. The diff
+    is built from it, so it states what the operations did instead of guessing.
+    `touched` is False only for force_remove, which leaves the text byte for byte.
     """
     package = canonicalize_name(op.package or "")
     if not package:
         raise OperationError("Every operation needs a package name")
     if op.kind == "force_remove":
-        return text, (
+        return lines, origin, trailing, (
             f"force_remove {package}: graph only (hypothetical removal); the manifest is unchanged"
-        )
+        ), False
 
-    newline = newline or _newline(text)
-    lines, trailing = _split(text)
     matches = [i for i, line in enumerate(lines) if (r := _requirement_of(line)) and canonicalize_name(r[0].name) == package]
 
     if op.kind == "remove_pin":
@@ -164,91 +173,215 @@ def apply_operation(text: str, op: Operation, newline: Optional[str] = None) -> 
             )
         removed = set(matches)
         kept_idx = [i for i in range(len(lines)) if i not in removed]
-        kept = [lines[i] for i in kept_idx]
-        if not kept:
+        if not kept_idx:
             trailing = False
         elif kept_idx[-1] != len(lines) - 1:
             # The old last line went away; the new last line keeps the line break it
             # always had (P7 found '\nrequests' losing its blank first line).
             trailing = True
-        return _join(kept, newline, trailing), (
+        return [lines[i] for i in kept_idx], [origin[i] for i in kept_idx], trailing, (
             f"remove_pin {package}: deleted {len(matches)} line(s); the resolver may still bring it back "
             "as a dependency of another package"
-        )
+        ), True
 
     if op.kind == "set_pin":
         spec = _check_spec(op.new_spec, package)
+        lines = list(lines)
         if matches:
             for i in matches:
                 req, lead, comment = _requirement_of(lines[i])
-                lines[i] = _render(req, spec, lead, comment)
-            return _join(lines, newline, trailing), f"set_pin {package}{spec}: changed {len(matches)} line(s)"
-        lines.append(f"{package}{spec}")
-        return _join(lines, newline, True), (
+                lines[i] = _render(req, spec, lead, comment)  # rewritten in place: same origin
+            return lines, list(origin), trailing, f"set_pin {package}{spec}: changed {len(matches)} line(s)", True
+        return lines + [f"{package}{spec}"], list(origin) + [None], True, (
             f"set_pin {package}{spec}: {package} was not listed, so a new line pins it"
-        )
+        ), True
 
     raise OperationError(f"Unknown operation kind {op.kind!r}")
 
 
+def apply_operation(text: str, op: Operation, newline: Optional[str] = None) -> tuple[str, str]:
+    """
+    Apply one operation to the manifest text. Returns (new text, note).
+
+    `newline` is the line ending of the original upload. build_edited_manifest passes
+    it so the style survives a step that empties the text (P7 found this: removing
+    the only line of a CRLF file and pinning it again produced LF).
+    """
+    lines, trailing = _split(text)
+    lines, _, trailing, note, touched = _apply(lines, list(range(len(lines))), trailing, op,
+                                               newline or _newline(text))
+    return (_join(lines, newline or _newline(text), trailing) if touched else text), note
+
+
+def _refusal_key(reason: str, line: Optional[str], index: Optional[int]) -> tuple:
+    """
+    Who a refusal is about: its reason, the canonical name on the line (None if the
+    line is not a requirement) and the original line index it came from. Line text is
+    not used, so rewriting a line that was already a refused duplicate is not new.
+    """
+    parsed = _requirement_of(line) if line is not None else None
+    return reason, canonicalize_name(parsed[0].name) if parsed else None, index
+
+
 def build_edited_manifest(original_text: str, operations: list[Operation]) -> EditedManifest:
     """Apply operations in order and validate the result like an upload."""
-    text = original_text
-    notes = []
     newline = _newline(original_text)
+    lines, trailing = _split(original_text)
+    origin: list[Optional[int]] = list(range(len(lines)))
+    original_lines = list(lines)
+    notes = []
+    touched = False
     for op in operations:
-        text, note = apply_operation(text, op, newline)
+        lines, origin, trailing, note, did = _apply(lines, origin, trailing, op, newline)
+        touched = touched or did
         notes.append(note)
+    # Only force_remove: the text stays byte for byte (mixed line endings included).
+    text = _join(lines, newline, trailing) if touched else original_text
 
     before = validate_manifest(original_text)
     after = validate_manifest(text)
     if after.rejected:
         raise OperationError("The edited manifest is over the size or line limit")
     # Lines the original already refused stay refused (and are never sent to the
-    # resolver); only refusals the edit itself introduces are errors. Compared by
-    # reason and line text, because line numbers shift when a line is removed.
-    def refusals(source: str, result) -> set[tuple[str, str]]:
-        lines = source.splitlines()
-        return {
-            (e.reason, lines[e.line_number - 1].strip() if e.line_number and e.line_number <= len(lines) else "")
-            for e in result.errors
-        }
+    # resolver); only refusals the edit itself introduces are errors. Keyed by reason,
+    # canonical name and the original line each edited line came from (origin), because
+    # line numbers shift when a line is removed and set_pin rewrites the text.
+    def at(seq: list, number: Optional[int]):
+        return seq[number - 1] if number and 0 < number <= len(seq) else None
 
-    known = refusals(original_text, before)
-    fresh = [
-        e for e in after.errors
-        if (e.reason, text.splitlines()[e.line_number - 1].strip() if e.line_number else "") not in known
-    ]
+    known = {_refusal_key(e.reason, at(original_lines, e.line_number),
+                          e.line_number - 1 if e.line_number else None) for e in before.errors}
+    fresh = [e for e in after.errors
+             if _refusal_key(e.reason, at(lines, e.line_number), at(origin, e.line_number)) not in known]
     if fresh:
         raise OperationError("The edit would add a refused line: " + "; ".join(e.message for e in fresh))
-    return EditedManifest(text=text, requirements=after.requirements, changed=text != original_text, notes=notes)
+    return EditedManifest(text=text, requirements=after.requirements, changed=text != original_text,
+                          notes=notes, origin=origin)
 
 
 # --- diff -----------------------------------------------------------------
 
 
-def compute_diff(original_text: str, edited_text: str) -> list[DiffLine]:
-    """Every line of both texts in order, marked unchanged / removed / added."""
-    old, _ = _split(original_text)
-    new, _ = _split(edited_text)
+def _diff_from_origin(old: list[str], new: list[str], origin: list[Optional[int]]) -> list[DiffLine]:
+    """
+    The diff the operations made. A new line with an origin is unchanged if its text
+    is the original's, else that original line is removed and the new one added right
+    after it. Original lines no new line comes from are removed, in place. New lines
+    without an origin are added, after the removals that precede them.
+    """
     out: list[DiffLine] = []
-    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            for k in range(i2 - i1):
-                out.append(DiffLine(type="unchanged", text=old[i1 + k], old_line=i1 + k + 1, new_line=j1 + k + 1))
+    cursor = 0  # next original line not yet emitted
+
+    def flush(upto: int) -> None:
+        nonlocal cursor
+        while cursor < upto:
+            out.append(DiffLine(type="removed", text=old[cursor], old_line=cursor + 1))
+            cursor += 1
+
+    # The next origin at or after each position, so removals come before additions.
+    following: list[Optional[int]] = [None] * (len(new) + 1)
+    for j in range(len(new) - 1, -1, -1):
+        following[j] = origin[j] if origin[j] is not None else following[j + 1]
+    for j, line in enumerate(new):
+        k = origin[j]
+        if k is None:
+            flush(following[j] if following[j] is not None else len(old))
+            out.append(DiffLine(type="added", text=line, new_line=j + 1))
             continue
-        for i in range(i1, i2):
-            out.append(DiffLine(type="removed", text=old[i], old_line=i + 1))
-        for j in range(j1, j2):
-            out.append(DiffLine(type="added", text=new[j], new_line=j + 1))
+        flush(k)
+        if line == old[k]:
+            out.append(DiffLine(type="unchanged", text=line, old_line=k + 1, new_line=j + 1))
+        else:
+            out.append(DiffLine(type="removed", text=old[k], old_line=k + 1))
+            out.append(DiffLine(type="added", text=line, new_line=j + 1))
+        cursor = k + 1
+    flush(len(old))
     return out
 
 
-def unified_diff(original_text: str, edited_text: str, name: str = "requirements.txt") -> str:
+def _valid_origin(old: list[str], new: list[str], origin: Optional[list[Optional[int]]]) -> bool:
+    if origin is None or len(origin) != len(new):
+        return False
+    seen = [k for k in origin if k is not None]
+    return all(0 <= k < len(old) for k in seen) and all(a < b for a, b in zip(seen, seen[1:]))
+
+
+def _diff_from_texts(old: list[str], new: list[str]) -> list[DiffLine]:
+    """
+    Text-only fallback (no origin mapping): strip the common head and tail, then let
+    difflib align the middle. Exact for any single contiguous change; for anything
+    else pass the EditedManifest, whose origin mapping is exact by construction.
+    """
+    head = 0
+    while head < min(len(old), len(new)) and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(old), len(new)) - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    out = [DiffLine(type="unchanged", text=old[i], old_line=i + 1, new_line=i + 1) for i in range(head)]
+    a, b = old[head:len(old) - tail], new[head:len(new) - tail]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            out += [DiffLine(type="unchanged", text=a[i1 + k], old_line=head + i1 + k + 1, new_line=head + j1 + k + 1)
+                    for k in range(i2 - i1)]
+            continue
+        out += [DiffLine(type="removed", text=a[i], old_line=head + i + 1) for i in range(i1, i2)]
+        out += [DiffLine(type="added", text=b[j], new_line=head + j + 1) for j in range(j1, j2)]
+    out += [DiffLine(type="unchanged", text=old[len(old) - tail + k], old_line=len(old) - tail + k + 1,
+                     new_line=len(new) - tail + k + 1) for k in range(tail)]
+    return out
+
+
+def compute_diff(original_text: str, edited: "EditedManifest | str") -> list[DiffLine]:
+    """
+    Every line of both versions in order, marked unchanged / removed / added.
+
+    Pass the EditedManifest from build_edited_manifest: the diff then comes from its
+    origin mapping (what the operations actually did), so repeated lines can never be
+    mis-aligned. A plain edited text is still accepted (see _diff_from_texts).
+    """
     old, _ = _split(original_text)
-    new, _ = _split(edited_text)
-    return "\n".join(difflib.unified_diff(old, new, fromfile=f"a/{name}", tofile=f"b/{name}", lineterm=""))
+    if isinstance(edited, EditedManifest):
+        new, _ = _split(edited.text)
+        if _valid_origin(old, new, edited.origin):
+            return _diff_from_origin(old, new, edited.origin)
+    else:
+        new, _ = _split(edited)
+    return _diff_from_texts(old, new)
+
+
+def _range(start: int, length: int) -> str:
+    """A unified-diff range as difflib writes it (1-based start, ',0' after the line before)."""
+    if length == 1:
+        return str(start + 1)
+    return f"{start + 1 if length else start},{length}"
+
+
+def unified_diff(original_text: str, edited: "EditedManifest | str", name: str = "requirements.txt",
+                 context: int = 3) -> str:
+    """The same diff as compute_diff, written as a unified diff with `context` lines around each hunk."""
+    diff = compute_diff(original_text, edited)
+    changed = [i for i, d in enumerate(diff) if d.type != "unchanged"]
+    if not changed:
+        return ""
+    # Group changes whose unchanged gap is at most 2 * context lines (as difflib does).
+    hunks: list[tuple[int, int]] = []
+    for i in changed:
+        if hunks and i - hunks[-1][1] - 1 <= 2 * context:
+            hunks[-1] = (hunks[-1][0], i)
+        else:
+            hunks.append((i, i))
+    out = [f"--- a/{name}", f"+++ b/{name}"]
+    for first, last in hunks:
+        lo, hi = max(0, first - context), min(len(diff), last + context + 1)
+        old_start = sum(1 for d in diff[:lo] if d.type != "added")
+        new_start = sum(1 for d in diff[:lo] if d.type != "removed")
+        part = diff[lo:hi]
+        old_len = sum(1 for d in part if d.type != "added")
+        new_len = sum(1 for d in part if d.type != "removed")
+        out.append(f"@@ -{_range(old_start, old_len)} +{_range(new_start, new_len)} @@")
+        out += [{"unchanged": " ", "removed": "-", "added": "+"}[d.type] + d.text for d in part]
+    return "\n".join(out)
 
 
 def apply_diff(original_text: str, diff: list[DiffLine], newline: Optional[str] = None,

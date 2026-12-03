@@ -194,3 +194,74 @@ async def test_run_resolver_runs_in_a_thread_with_the_injected_runner():
     pip = FakePip(report=REPORT)
     result = await run_resolver(reqs("requests==2.19.0\n"), runner=pip)
     assert result.ok and len(pip.calls) == 1
+
+
+# --- inconclusive outcomes (R7.6) -------------------------------------------------
+
+# pip 26 output when the index cannot be reached: retries, then "no matching distribution".
+NETWORK_STDERR = (
+    "WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection "
+    "broken by 'NewConnectionError('<pip._vendor.urllib3.connection.HTTPSConnection object>: Failed to "
+    "establish a new connection: [Errno -3] Temporary failure in name resolution')': /simple/markupsafe/\n"
+    "ERROR: Could not find a version that satisfies the requirement MarkupSafe==1.0 (from versions: none)\n"
+    "ERROR: No matching distribution found for MarkupSafe==1.0\n"
+)
+INDEX_503_STDERR = (
+    "ERROR: HTTP error 503 while getting https://pypi.org/simple/markupsafe/\n"
+    "ERROR: No matching distribution found for MarkupSafe==1.0\n"
+)
+
+
+def test_timeout_is_inconclusive():
+    result = resolve(reqs("requests==2.19.0\n"), runner=FakePip(raise_exc=subprocess.TimeoutExpired(cmd="pip", timeout=60)))
+    assert not result.ok and result.inconclusive and result.label.startswith("Inconclusive")
+
+
+def test_start_failure_is_inconclusive():
+    result = resolve(reqs("requests==2.19.0\n"), runner=FakePip(raise_exc=FileNotFoundError("python")))
+    assert not result.ok and result.inconclusive
+
+
+@pytest.mark.parametrize("stderr", [NETWORK_STDERR, INDEX_503_STDERR])
+def test_network_or_index_failure_is_inconclusive_without_the_sdist_hint(stderr):
+    result = resolve(reqs("MarkupSafe==1.0\n"), runner=FakePip(returncode=1, stderr=stderr))
+    assert not result.ok and result.inconclusive
+    assert result.error.startswith("Inconclusive: pip could not reach the package index")
+    assert "No matching distribution found for MarkupSafe==1.0" in result.error  # pip's own words are kept
+    assert "Hint:" not in result.error
+
+
+def test_a_real_conflict_and_a_missing_wheel_are_not_inconclusive():
+    conflict = resolve(reqs("requests==2.19.0\nurllib3==1.24.1\n"), runner=FakePip(returncode=1, stderr=CONFLICT_STDERR))
+    missing = resolve(reqs("MarkupSafe==1.0\n"), runner=FakePip(returncode=1, stderr=NO_WHEEL_STDERR))
+    assert not conflict.inconclusive and not missing.inconclusive
+    assert "Hint: no wheel of MarkupSafe==1.0" in missing.error
+
+
+def test_retry_warnings_on_a_run_that_succeeded_do_not_count():
+    result = resolve(reqs("requests==2.19.0\n"), runner=FakePip(report=REPORT, stderr=NETWORK_STDERR.split("\n")[0]))
+    assert result.ok and not result.inconclusive
+
+
+def test_conflict_message_adds_the_hint_only_with_evidence():
+    assert "Hint:" in worker.conflict_message(NO_WHEEL_STDERR, "", [], "<tmp>")
+    assert "Hint:" not in worker.conflict_message(NETWORK_STDERR, "", [], "<tmp>")
+
+
+async def test_inconclusive_results_are_never_remembered(monkeypatch):
+    pip = FakePip(returncode=1, stderr=NETWORK_STDERR)
+    monkeypatch.setattr(worker, "_run_pip", pip)
+    monkeypatch.setattr(worker, "_memo", {})
+    first = await run_resolver(reqs("MarkupSafe==1.0\n"))
+    second = await run_resolver(reqs("MarkupSafe==1.0\n"))
+    assert first.inconclusive and second.inconclusive
+    assert len(pip.calls) == 2  # the second call ran pip again
+
+
+async def test_a_conflict_is_remembered(monkeypatch):
+    pip = FakePip(returncode=1, stderr=CONFLICT_STDERR)
+    monkeypatch.setattr(worker, "_run_pip", pip)
+    monkeypatch.setattr(worker, "_memo", {})
+    await run_resolver(reqs("requests==2.19.0\nurllib3==1.24.1\n"))
+    await run_resolver(reqs("requests==2.19.0\nurllib3==1.24.1\n"))
+    assert len(pip.calls) == 1

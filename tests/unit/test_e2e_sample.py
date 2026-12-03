@@ -37,6 +37,7 @@ from app.visual import (
     node_assumed,
     node_kind,
     node_marker,
+    severity_text,
     surgery_edge_classes,
     surgery_node_classes,
 )
@@ -253,8 +254,14 @@ def _layout_input(payload):
     nodes, vulns = _nodes(payload), payload["vulnerabilities"]
     out_nodes = []
     for n in payload["nodes"]:
-        entry = VISUAL_LANGUAGE["nodes"][node_kind(n, vulns)]
-        second = f"{entry['glyph']} {entry['label']}" + (" + findings" if node_marker(n, vulns) else "")
+        kind = node_kind(n, vulns)
+        entry = VISUAL_LANGUAGE["nodes"][kind]
+        severity = severity_text(n, vulns)
+        second = f"{entry['glyph']} {entry['label']}"
+        if kind == "vulnerable" and severity:
+            second += f": {severity}"
+        if node_marker(n, vulns):
+            second += f" + {VISUAL_LANGUAGE['nodes']['vulnerable']['glyph']} findings" + (f": {severity}" if severity else "")
         first = n["id"] + (f" {n['version']}" if n["version"] else "") + (" (assumed)" if node_assumed(n) else "")
         out_nodes.append({"id": n["id"], "lines": [first, second]})
     out_edges = []

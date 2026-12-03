@@ -4,7 +4,7 @@ Uses recorded-shape fixtures and httpx.MockTransport; no live network.
 """
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -187,7 +187,7 @@ async def test_ghsa_and_pysec_sharing_cve_collapse_into_one_finding():
 
 
 def test_unrelated_records_stay_separate():
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     advs = [build_advisory(r["id"], r, now) for r in (GHSA_REQUESTS, GHSA_CVSS_ONLY)]
     assert len(dedup_advisories(advs)) == 2
 
@@ -251,7 +251,7 @@ def test_unusable_cvss_is_severity_unknown(vector):
 
 
 def test_finding_severity_is_highest_and_unknown_never_critical():
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     unknown = build_advisory("PYSEC-1", {"aliases": ["CVE-1"]}, now)
     low = build_advisory(
         "GHSA-1", {"aliases": ["CVE-1"], "database_specific": {"severity": "LOW"}}, now

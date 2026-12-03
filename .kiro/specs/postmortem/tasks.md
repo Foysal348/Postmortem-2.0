@@ -23,7 +23,7 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Implement `Evidence`, `PackageNode`, `DependencyEdge`, `Conflict`, `Advisory`, `Finding`, `Operation`, `ResolutionResult`, `SurgeryReport` models with the fields and types specified in the design's Data Models section
     - _Requirements: R2.4, R2.11, R3.3, R4.1, R5.1–R5.3, R7.1, R8.1_
 
-  - [ ]* 1.3 Write unit tests verifying models import, load, and enum invariants
+  - [x]* 1.3 Write unit tests verifying models import, load, and enum invariants
     - Test all models import correctly and can be instantiated with valid data
     - Test `NodeStatus.UNKNOWN != NodeStatus.HEALTHY` (structural invariant for R2.11)
     - Test `EvidenceSource` is a closed set of exactly five values
@@ -38,27 +38,27 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Return `ValidationResult` with `requirements: list[ParsedRequirement]`, `errors: list[ValidationError]`, `rejected: bool`
     - _Requirements: R1.1, R1.2, R1.3, R1.4, R1.5, R1.6_
 
-  - [ ]* 2.2 Write property test P1: name normalization is idempotent
+  - [x]* 2.2 Write property test P1: name normalization is idempotent
     - **Property 1: Name normalization is idempotent** — `norm(norm(x)) == norm(x)` for any package-name string
     - **Validates: Requirements 1.4**
     - Generator: random package-name strings with case variations, `_`, `-`, `.`, repeated separators
 
-  - [ ]* 2.3 Write property test P2: the validator never accepts a dangerous line
+  - [x]* 2.3 Write property test P2: the validator never accepts a dangerous line
     - **Property 2: The validator never accepts a dangerous line** — any line containing a pip option, URL, VCS reference, or local path is rejected with the offending line number
     - **Validates: Requirements 1.1, 1.2**
     - Generator: random lines embedding URLs, VCS prefixes (`git+…`), pip options (`-r`, `-c`, `-e`, `--…`), local paths
 
-  - [ ]* 2.4 Write property test P9: the narrow-grammar parser round-trips
+  - [x]* 2.4 Write property test P9: the narrow-grammar parser round-trips
     - **Property 9: The narrow-grammar parser round-trips** — for any valid `name[extras] specifier [; marker]` line, parsing and re-serializing yields an equivalent requirement
     - **Validates: Requirements 1.1**
     - Generator: random valid narrow-grammar lines (name, optional extras, `==` specifier, optional marker)
 
-  - [ ]* 2.5 Write property test P10: duplicate detection keys on canonical names
+  - [x]* 2.5 Write property test P10: duplicate detection keys on canonical names
     - **Property 10: Duplicate detection keys on canonical names** — two lines normalizing to the same PEP 503 name are duplicates; distinct canonical names are never duplicates
     - **Validates: Requirements 1.4, 1.5**
     - Generator: random pairs normalizing to one key + distinct-key pairs
 
-  - [ ]* 2.6 Write unit tests for R1.3 size and line limit boundaries
+  - [x]* 2.6 Write unit tests for R1.3 size and line limit boundaries
     - Boundary tests at 64 KB ±1 byte and 200 ±1 requirement lines
     - _Requirements: R1.3_
 
@@ -89,12 +89,12 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - R2.11: Unknown node status is the `UNKNOWN` enum value, distinct from `HEALTHY` by construction
     - _Requirements: R2.6, R2.7, R2.9, R2.10, R2.11_
 
-  - [ ]* 4.4 Write property test P14: any external-service failure yields a result without raising
+  - [x]* 4.4 Write property test P14: any external-service failure yields a result without raising
     - **Property 14: Any external-service failure yields a result without raising** — for any failure (PyPI/OSV unreachable, timeout, HTTP error, malformed JSON, wheel unzip error, not found), the system returns a result with Unknown status and does not raise
     - **Validates: Requirements 2.7, 2.8, 2.9, 2.10**
     - Generator: random failure modes injected via mock adapters
 
-  - [ ]* 4.5 Write integration tests for R2.1–R2.3 metadata recovery with recorded fixtures
+  - [x]* 4.5 Write integration tests for R2.1–R2.3 metadata recovery with recorded fixtures
     - Test PyPI JSON path with recorded fixture (including `flask 0.12.2` empty-`requires_dist` fallback to wheel METADATA)
     - Test no-wheel Unknown case (`markupsafe 1.0` sdist-only from Known Limitations)
     - Test 404 not-found case
@@ -295,6 +295,49 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - Add the after numbers next to the baseline in `docs/fog-baseline.md`
     - _Requirements: R10.6_
 
+- [x] 18. Round-2 review fixes (all 47 items in docs/reviews/round2/priority-list.md)
+  - [x] 18.1 Public deployment hardening in main.py and metadata.py
+    - P0-01 client address from the proxy-appended X-Forwarded-For hop; global resolver cap (R11.1, R11.2)
+    - P0-05 analysis semaphore and per-address upload limit (R11.3); P2-12 security headers (R11.5)
+    - P3-01, P3-02 wheel host allowlist, streamed byte cap, METADATA size cap (R11.4)
+    - _Requirements: R11.1, R11.2, R11.3, R11.4, R11.5_
+  - [x] 18.2 Surgery correctness: exact diff, duplicates, inconclusive outcome
+    - P0-02 diff from the original-line mapping, P7 counterexample as a regression test
+    - P0-04 set_pin on a package listed twice; P0-03 inconclusive result, no false hint, never memoized; P2-05 worker comment
+    - _Requirements: R7.1, R7.3, R7.6_
+  - [x] 18.3 Report: no autolinked non-https URLs
+    - P3-03 break bare URLs in report text
+    - _Requirements: R8.1, R11.6_
+  - [x] 18.4 Graph hierarchy, severity as text, layout
+    - P1-01 red glow on infected conflicts; P1-02 worst severity in labels and organ list; P1-07 legend collapsed after load, graph fit
+    - P2-01 hide zero chips; P2-02 favicon; P2-03 legend copy; P2-04 graph accessible name; P3-05 infection colour test
+    - _Requirements: R9.1, R9.2, R9.4_
+  - [x] 18.5 Journey and copy
+    - P1-03 honest Compare copy; P1-04 verdict states findings left; P1-05 call to action after summon
+    - P1-06 conflict drawer points to Set pin and the theatre, evidence first; P1-08 notes and report link; P2-13 modal drawer on phones
+    - _Requirements: R7.4, R7.5, R9.3_
+  - [x] 18.6 Plan C and the after-state overlay
+    - P3-07 a modernising Plan C, verified live with the pip dry-run; Compare A, B and C with a one-line difference
+    - P3-06 after-state overlay on the graph after Operate, labelled as a simulation
+    - _Requirements: R7.5, R7.7_
+  - [x] 18.7 Missing tests
+    - P3-09 property tests P9, P10, P14; P2-08 R7.5 citations in theatre tests and a timed R10.6 check
+    - _Requirements: R1.1, R1.4, R1.5, R2.7, R2.8, R2.9, R2.10, R7.5, R10.6_
+  - [x] 18.8 Upgrade the app's own vulnerable dependencies
+    - P1-12 fastapi/starlette and jinja2 to releases with no known OSV findings; full suite; P1-11 regenerate docs/self-autopsy.md
+    - _Requirements: R5.1_
+  - [x] 18.9 Kiro evidence: steering, hooks, extras
+    - P1-10 structure.md, tech.md, task ticks, requirements intro; P1-09 hook descriptions say agent saves
+    - P3-08 /live-smoke manual steering, PostTaskExecution hook, fileMatch inclusion for apis.md, faster hook fallback
+    - _Requirements: R9.1_
+  - [x] 18.10 Documentation and submission text
+    - P0-07 hero image; P0-08 KIRO_LOG and README true and complete; P0-09 trailer explained; P0-10 render.yaml line 1; P1-14 limitations; P2-06, P2-07, P2-10; P3-04 sandbox note
+    - P0-11 docs/DEVPOST.md write-up draft; P0-06 video script docs/VIDEO_SCRIPT.md
+    - _Requirements: R8.1_
+  - [x] 18.11 Enforce model invariants found by task 1.3
+    - A PackageNode with an unknown_reason can never be HEALTHY (construction and assignment); recorded timestamps must be timezone-aware UTC; update tests that build naive datetimes
+    - _Requirements: R2.11, R2.12, R3.3_
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP; core implementation tasks are never optional
@@ -346,7 +389,14 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     { "id": 32, "tasks": ["17.2"] },
     { "id": 33, "tasks": ["17.3", "17.4"] },
     { "id": 34, "tasks": ["17.5", "17.6"] },
-    { "id": 35, "tasks": ["17.7"] }
+    { "id": 35, "tasks": ["17.7"] },
+    { "id": 36, "tasks": ["18.1", "18.3", "18.7", "18.9"] },
+    { "id": 37, "tasks": ["18.2", "18.4"] },
+    { "id": 38, "tasks": ["18.5"] },
+    { "id": 39, "tasks": ["18.6"] },
+    { "id": 40, "tasks": ["18.8"] },
+    { "id": 41, "tasks": ["18.10"] },
+    { "id": 42, "tasks": ["18.11"] }
   ]
 }
 ```

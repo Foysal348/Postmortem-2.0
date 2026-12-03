@@ -12,7 +12,7 @@ reachable = union over remaining roots r of ({r} | descendants(G', r)).
 **Validates: Requirements 6.2**
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import networkx as nx
 from hypothesis import given, settings, strategies as st
@@ -20,7 +20,7 @@ from hypothesis import given, settings, strategies as st
 from app.graph import DeclaredGraph, force_remove
 from app.models import DependencyEdge, Evidence, EvidenceSource, NodeStatus, PackageNode
 
-_EVIDENCE = Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now())
+_EVIDENCE = Evidence(source=EvidenceSource.PYPI_JSON, url="https://pypi.org/x", fetched_at=datetime.now(timezone.utc))
 
 
 def _name(i: int) -> str:
