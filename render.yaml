@@ -1,4 +1,5 @@
-# Render blueprint for PostMortem 2.0 (free web service). Prepared, not yet deployed.
+# Render blueprint for PostMortem 2.0 (free web service). Deployed at
+# https://postmortem-md8d.onrender.com, which auto-deploys from the main branch.
 # The free instance sleeps when idle and its disk is wiped on restart: the cache lives
 # in /tmp and is rebuilt on the first request after a wake-up (warm it before judging).
 services:
