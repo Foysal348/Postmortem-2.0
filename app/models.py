@@ -213,6 +213,18 @@ class PackageNode(BaseModel):
             "shows it is the Simple API, not the release JSON."
         ),
     )
+    target_wheel: Optional[bool] = Field(
+        default=None,
+        description=(
+            "R2.13, pinned nodes only: False when PyPI's file list for the pinned version has no "
+            "wheel for the target, so pip cannot install that version there; True when it has one; "
+            "None when not known. An extra fact: it does not change `status`"
+        ),
+    )
+    target_wheel_evidence: Optional[Evidence] = Field(
+        default=None,
+        description="The versioned PyPI JSON whose file list target_wheel was read from",
+    )
 
     @property
     def version(self) -> Optional[Version]:
@@ -344,6 +356,18 @@ class MetadataResult(BaseModel):
         default=None,
         description="If recovery failed or was skipped, a human-readable reason",
     )
+    target_wheel: Optional[bool] = Field(
+        default=None,
+        description=(
+            "R2.13: whether the release's PyPI file list has a wheel pip may pick for the target "
+            "(CPython 3.12, manylinux2014_x86_64). None when not checked: no file list was read, "
+            "or the release has no wheel at all and the Unknown reason already says so"
+        ),
+    )
+    target_wheel_evidence: Optional[Evidence] = Field(
+        default=None,
+        description="The versioned PyPI JSON whose `urls[]` file list target_wheel was read from",
+    )
 
     @property
     def is_unknown(self) -> bool:
@@ -394,15 +418,42 @@ class Conflict(BaseModel):
     assumed: bool = Field(
         default=False,
         description=(
-            "True when the required side's version is Assumed (R10.3), not pinned: pip may "
-            "pick another version"
+            "R4.3: True when either side's version is Assumed (R10.3), not pinned: pip may pick "
+            "another version of that side, so the conflict may not exist for pip. `assumed_side` "
+            "says which side"
         ),
     )
+    assumed_side: Optional[Literal["required", "requirer", "both"]] = Field(
+        default=None,
+        description=(
+            "Which side is at an Assumed version: 'required' (pinned_version is Assumed), "
+            "'requirer' (the requirement was read from an Assumed release of the requirer), "
+            "'both', or None when neither is"
+        ),
+    )
+    requirer_version: Optional[VersionField] = Field(
+        default=None,
+        description="Version of the requirer whose metadata declared the specifier (pin or Assumed), if known",
+    )
+
+    @model_validator(mode="after")
+    def _assumed_matches_side(self) -> "Conflict":
+        # One fact, two fields: a side implies assumed=True. A record built with only
+        # assumed=True (before R4.3 named the side) meant the required side.
+        if self.assumed_side is not None:
+            self.assumed = True
+        elif self.assumed:
+            self.assumed_side = "required"
+        return self
 
     @field_serializer("pinned_version", when_used="json")
     def serialize_version(self, value: Version) -> str:
         """Serialize Version to string for JSON output."""
         return str(value)
+
+    @field_serializer("requirer_version", when_used="json")
+    def serialize_requirer_version(self, value: Optional[Version]) -> Optional[str]:
+        return str(value) if value is not None else None
 
 
 class Advisory(BaseModel):
@@ -874,6 +925,13 @@ class ReportOrgan(BaseModel):
     )
     version_evidence: Optional[Evidence] = Field(
         default=None, description="Where the Assumed version's release list came from (PyPI Simple API)"
+    )
+    target_wheel: Optional[bool] = Field(
+        default=None,
+        description="R2.13: False when the pinned version has no wheel for the target; None when not known",
+    )
+    target_wheel_evidence: Optional[Evidence] = Field(
+        default=None, description="The versioned PyPI JSON whose file list target_wheel was read from"
     )
 
     @property

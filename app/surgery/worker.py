@@ -19,6 +19,13 @@ Isolation (tech.md Security):
   temp dir is deleted afterwards. The effective limit is one resolver run at a time:
   the app's resolver_slot (app/main.py) admits one /operations run and answers 429 to
   the next, and this module's semaphore (two slots) is only a backstop for other callers.
+- Resource limits (R11.7): on Linux the child gets RLIMIT_AS (address space,
+  CHILD_MEMORY_LIMIT_BYTES) and RLIMIT_CPU (CHILD_CPU_LIMIT_SECONDS) through
+  resource.prlimit right after it starts. prlimit is used instead of preexec_fn because
+  preexec_fn is not safe in a threaded process (pip runs from asyncio.to_thread), and
+  pip starts in well under the time it would need to use a gigabyte. Where `resource`
+  or `prlimit` is missing (Windows, macOS) no limit is set; the 60 s wall-clock timeout
+  still applies everywhere.
 - This is a separate process, not a sandbox: it can reach the network like the app.
   Strong isolation needs a container; see design.md.
 
@@ -45,14 +52,22 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
 from app.models import ParsedRequirement, ResolutionResult
 
+try:  # POSIX only; Windows has no `resource` module
+    import resource as _resource
+except ImportError:
+    _resource = None
+
 TIMEOUT_SECONDS = 60
+# R11.7: limits on the pip child where the OS allows them (see child_limits).
+CHILD_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024  # RLIMIT_AS, 1 GiB of address space
+CHILD_CPU_LIMIT_SECONDS = 60  # RLIMIT_CPU, a backstop behind the 60 s wall-clock timeout
 INDEX_URL = "https://pypi.org/simple"
 TARGET = {
     "python_version": "3.12",
@@ -135,12 +150,60 @@ def clean_environment() -> dict[str, str]:
     return env
 
 
+def child_limits(module: Any) -> list[tuple[int, int]]:
+    """
+    (resource id, limit) pairs to set on the pip child (R11.7), built from constants.
+    Empty when `module` (the `resource` module) is None or has no prlimit: Windows has
+    no `resource`, and macOS has no prlimit; then no limit is set.
+    """
+    if module is None or not callable(getattr(module, "prlimit", None)):
+        return []
+    limits = []
+    for name, value in (("RLIMIT_AS", CHILD_MEMORY_LIMIT_BYTES), ("RLIMIT_CPU", CHILD_CPU_LIMIT_SECONDS)):
+        rid = getattr(module, name, None)
+        if isinstance(rid, int):
+            limits.append((rid, value))
+    return limits
+
+
+def limit_child(pid: int, module: Any) -> list[tuple[int, int]]:
+    """
+    Set child_limits on a running process with module.prlimit; return what was set.
+    A limit never goes above the hard limit the process already has. Best effort: a
+    child that already exited, or a refused call, is skipped.
+    """
+    applied = []
+    infinity = getattr(module, "RLIM_INFINITY", -1)
+    for rid, value in child_limits(module):
+        try:
+            _, hard = module.prlimit(pid, rid)
+            if hard != infinity:
+                value = min(value, hard)
+            module.prlimit(pid, rid, (value, value))
+        except (OSError, ValueError):
+            continue
+        applied.append((rid, value))
+    return applied
+
+
 def _run_pip(args: list[str], env: dict[str, str], cwd: str, timeout: int) -> subprocess.CompletedProcess:
+    """subprocess.run, spelled out so the child's limits can be set right after it starts."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return subprocess.run(
-        args, cwd=cwd, env=env, shell=False, stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=flags,
-    )
+    with subprocess.Popen(
+        args, cwd=cwd, env=env, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=flags,
+    ) as proc:
+        limit_child(proc.pid, _resource)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+        except BaseException:
+            proc.kill()
+            raise
+        return subprocess.CompletedProcess(args, proc.poll(), stdout, stderr)
 
 
 # --- outputs --------------------------------------------------------------------

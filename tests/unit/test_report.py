@@ -313,7 +313,9 @@ def test_assumed_column_in_organs_conflicts_and_osv_tables():
 
     conflicts = md[md.index("## Conflicts"):md.index("## Known OSV findings")]
     assert "| Version (pin or assumed) | Assumed |" in conflicts
-    assert "| yes: on an assumed version, pip may pick another |" in conflicts
+    # R4.3: the cell names the assumed side (a record with only assumed=True means "required").
+    assert ("| yes: the required package is at an assumed version (urllib3 1.24.1): "
+            "pip may pick another urllib3 |") in conflicts
 
     osv = md[md.index("## Known OSV findings"):md.index("## Unknowns")]
     assert "| Package | Version | Assumed | Raw records |" in osv

@@ -76,6 +76,19 @@ async def test_osv_before_and_after_are_reported(api):
     assert body["osv_after"]["requests"]["raw_count"] == 2
 
 
+async def test_osv_counts_carry_the_worst_known_severity(api):
+    """The after-surgery overlay names the worst severity from the server, never a
+    guess: the findings' worst known label, None when no finding gives one or there
+    are none. **Validates: Requirements 7.8**"""
+    client, pid, _ = api
+    body = (await post_ops(client, pid, {"operations": [{"kind": "set_pin", "package": "urllib3", "new_spec": "==1.23"}]})).json()
+    assert body["osv_after"]["requests"]["worst_severity"] == "HIGH"
+    assert body["osv_after"]["urllib3"]["dedup_count"] == 0 and body["osv_after"]["urllib3"]["worst_severity"] is None
+    # urllib3 1.24.1 has one finding whose record gives no severity.
+    assert body["osv_before"]["urllib3"]["dedup_count"] == 1 and body["osv_before"]["urllib3"]["worst_severity"] is None
+    assert all("worst_severity" in v for v in body["osv_after"].values())
+
+
 async def test_baseline_keeps_the_conflict_and_returns_pips_message(api):
     client, pid, resolver = api
     body = (await post_ops(client, pid, {"operations": []})).json()

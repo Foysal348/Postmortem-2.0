@@ -98,6 +98,8 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R2.5** THE PostMortem System SHALL cache metadata and OSV responses.
 - **R2.6** WHERE a node is Unpinned and no Assumed version was chosen for it (R10), THE PostMortem System SHALL skip metadata and OSV fetching.
 - **R2.12** THE PostMortem System SHALL record every `fetched_at` as a timezone-aware UTC time, and SHALL treat a cached entry without a timezone as a cache miss.
+- **R2.13** IF a pinned version has no wheel for the target environment, THEN THE PostMortem System SHALL say so on the organ (pip cannot install that version there), using only the file list from PyPI.
+- **R2.14** THE PostMortem System SHALL retry a PyPI or OSV request once after a transient failure (timeout, connection error, HTTP 5xx) before reporting Unknown.
 - **R2.7** IF PyPI is unreachable or times out, THEN THE PostMortem System SHALL mark the affected node as Unknown and display the reason (for example "PyPI unreachable" or "PyPI timeout").
 - **R2.8** IF OSV is unreachable or times out, THEN THE PostMortem System SHALL mark the vulnerability status as Unknown and display the reason.
 - **R2.9** IF a package or version does not exist on PyPI, THEN THE PostMortem System SHALL mark the node as Unknown with the reason "not found on PyPI".
@@ -126,6 +128,7 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 
 - **R4.1** WHEN a pinned version does not satisfy another package's specifier, THE PostMortem System SHALL create a conflict recording both packages, the specifier, the pinned version, and the evidence source.
 - **R4.2** THE PostMortem System SHALL render each conflict as a torn artery between the two organs.
+- **R4.3** THE PostMortem System SHALL mark a conflict as being on an assumed version when either the requiring or the required package has an Assumed version.
 
 ### Requirement 5: Vulnerability Discovery (R5)
 
@@ -173,6 +176,7 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R7.5** THE PostMortem System SHALL compare up to three candidate operations side by side.
 - **R7.6** IF the resolver did not finish (timeout, failed to start, network or index error), THEN THE PostMortem System SHALL report the surgery as inconclusive, never as "The patient dies on the table", SHALL NOT add a hint it has no evidence for, and SHALL NOT cache the result.
 - **R7.7** WHEN a surgery has been rehearsed, THE PostMortem System SHALL show its after state on the graph (organs whose version would change and conflicts the edit would close) as an overlay that is clearly marked as a simulation.
+- **R7.8** WHILE the after-surgery overlay is shown, THE PostMortem System SHALL show each changed organ's after-surgery state (closed conflicts, known OSV findings for the version pip picked) and SHALL NOT show its pre-surgery status as if it still applied.
 
 ### Requirement 8: Surgical Report (R8)
 
@@ -203,7 +207,7 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 
 ### Requirement 10: Assumed-latest versions (R10)
 
-**Scope:** P1, fog reduction (added 1 Dec 2026)
+**Scope:** P1, fog reduction (added 2 Dec 2026)
 
 **User Story:** As a developer with a real, mostly unpinned `requirements.txt`, I want the system to examine the versions pip would most likely pick today, clearly labelled as assumed, so that the slab is not mostly fog and I still never mistake an assumption for a pin.
 
@@ -230,6 +234,8 @@ The UI must respect `prefers-reduced-motion` and keep text contrast at or above 
 - **R11.4** THE PostMortem System SHALL download wheels only from `files.pythonhosted.org`, with a byte cap, and SHALL refuse a `METADATA` zip entry above a size cap.
 - **R11.5** THE PostMortem System SHALL send `Content-Security-Policy` and `X-Content-Type-Options: nosniff` on every response.
 - **R11.6** THE PostMortem System SHALL NOT turn a non-https URL into a link in any exported report, including by a renderer's bare-URL autolinking.
+- **R11.7** THE PostMortem System SHALL rate-limit /suggest and /versions per client address, cap concurrent full wheel downloads, and limit the resolver's memory and CPU time where the operating system allows it.
+- **R11.8** THE PostMortem System SHALL answer a malformed or too deeply nested request body with a 4xx error, and every response, including a 500, SHALL carry the security headers.
 
 ## Correctness Properties (Property-Based Tests)
 

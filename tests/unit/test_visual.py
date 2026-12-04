@@ -7,10 +7,15 @@ import pytest
 from app.visual import (
     SEVERITY_UNKNOWN,
     VISUAL_LANGUAGE,
+    after_conflict_state,
     after_edge_classes,
     after_edge_kind,
     after_node_classes,
     after_node_kind,
+    after_osv_kind,
+    after_osv_text,
+    after_overlay_classes,
+    after_status_lines,
     after_version,
     ecg_state,
     edge_classes,
@@ -28,11 +33,11 @@ from app.visual import (
 
 SECTIONS = {
     "nodes": {"healthy", "unpinned-ok", "vulnerable", "vulnerable-unknown-severity", "conflict", "unknown"},
-    "markers": {"has-findings", "has-findings-unknown-severity", "assumed"},
+    "markers": {"has-findings", "has-findings-unknown-severity", "assumed", "no-wheel"},
     "edges": {"normal", "conflict", "unknown"},
     "ecg": {"idle", "steady", "survives", "weak", "infected", "arrhythmia"},
     "surgery": {"removed", "impacted", "orphaned", "bystander", "severed"},
-    "after": {"changed", "removed", "healed"},
+    "after": {"changed", "removed", "healed", "closed", "open", "findings", "clean", "osv-unknown", "calm"},
 }
 
 
@@ -595,3 +600,104 @@ def test_no_overlay_without_a_constraint_pass(response):
     assert after_node_classes(node, response) == []
     assert after_edge_kind(_edge(conflict=True), response) is None
     assert after_version("urllib3", response) is None
+
+
+# --- after-surgery state of an organ (R7.8) ----------------------------------------
+
+# Plan C-like: versions change, most after counts are 0, one package has findings, one
+# OSV lookup is Unknown, one organ pip keeps at the same version.
+PLAN_C = {
+    "resolution": {"ok": True, "resolved": {"requests": "2.34.2", "urllib3": "2.8.0", "flask": "3.1.3",
+                                            "markupsafe": "3.0.4", "chardet": "3.0.4"}},
+    "osv_after": {
+        "requests": {"version": "2.34.2", "dedup_count": 2, "is_unknown": False, "worst_severity": "HIGH"},
+        "urllib3": {"version": "2.8.0", "dedup_count": 0, "is_unknown": False, "worst_severity": None},
+        "flask": {"version": "3.1.3", "dedup_count": 0, "is_unknown": False, "worst_severity": None},
+        "markupsafe": {"version": "3.0.4", "dedup_count": None, "is_unknown": True, "worst_severity": None},
+        "chardet": {"version": "3.0.4", "dedup_count": 0, "is_unknown": False, "worst_severity": None},
+    },
+}
+PLAN_C_EDGES = [{"source": "requests", "target": "urllib3", "conflict": True},
+                {"source": "requests", "target": "chardet", "conflict": False}]
+
+
+def _at(node_id, status, version, findings=0):
+    return {**_node(node_id, status, findings), "version": version}
+
+
+def test_changed_organs_show_their_after_state_never_the_uploaded_one():
+    """**Validates: Requirements 7.8**"""
+    requests = _at("requests", "conflict", "2.19.0")
+    urllib3 = _at("urllib3", "conflict", "1.24.1")
+    flask = _at("flask", "vulnerable", "0.12.2", 4)
+    markupsafe = _at("markupsafe", "unknown", "1.0")
+    assert after_status_lines(requests, PLAN_C_EDGES, PLAN_C) == [
+        "Conflict closed (simulation)", "\u2623 2 known OSV findings: HIGH"]
+    assert after_overlay_classes(requests, PLAN_C_EDGES, PLAN_C) == ["after-changed", "after-closed", "after-findings"]
+    assert after_status_lines(urllib3, PLAN_C_EDGES, PLAN_C) == [
+        "Conflict closed (simulation)", "\u25cb No known OSV record (does not mean safe)"]
+    assert after_overlay_classes(urllib3, PLAN_C_EDGES, PLAN_C) == ["after-changed", "after-closed", "after-clean"]
+    assert after_status_lines(flask, PLAN_C_EDGES, PLAN_C) == ["\u25cb No known OSV record (does not mean safe)"]
+    assert after_overlay_classes(flask, PLAN_C_EDGES, PLAN_C) == ["after-changed", "after-clean"]
+    assert after_status_lines(markupsafe, PLAN_C_EDGES, PLAN_C) == ["? OSV status unknown"]
+    assert after_overlay_classes(markupsafe, PLAN_C_EDGES, PLAN_C) == ["after-changed", "after-osv-unknown"]
+    for lines in (after_status_lines(n, PLAN_C_EDGES, PLAN_C) for n in (requests, urllib3, flask, markupsafe)):
+        assert not any("Vulnerable" in line or "Conflict +" in line or "Unknown:" in line for line in lines)
+
+
+def test_unchanged_organs_keep_their_status_and_are_calm():
+    """**Validates: Requirements 7.8**"""
+    chardet = _at("chardet", "healthy", "3.0.4")
+    assert after_node_kind(chardet, PLAN_C) == "unchanged"
+    assert after_status_lines(chardet, PLAN_C_EDGES, PLAN_C) is None
+    assert after_overlay_classes(chardet, PLAN_C_EDGES, PLAN_C) == ["after-calm"]
+    # Not installed after the surgery: ghosted, no after state of its own.
+    gone = _at("itsdangerous", "unknown", "0.24")
+    assert after_status_lines(gone, PLAN_C_EDGES, PLAN_C) is None
+    assert after_overlay_classes(gone, PLAN_C_EDGES, PLAN_C) == ["after-removed"]
+
+
+def test_a_closed_conflict_versus_one_the_pass_does_not_close():
+    """Same version, conflict closed: the after state replaces the red. A torn artery
+    whose other end pip does not install is not shown closed. **Validates: Requirements 7.8**"""
+    response = {"resolution": {"ok": True, "resolved": {"requests": "2.19.0", "urllib3": "1.23"}},
+                "osv_after": {"requests": {"dedup_count": 1, "is_unknown": False, "worst_severity": None},
+                              "urllib3": {"dedup_count": 0, "is_unknown": False, "worst_severity": None}}}
+    requests = _at("requests", "conflict", "2.19.0")
+    assert after_conflict_state(requests, PLAN_C_EDGES[:1], response) == "closed"
+    assert after_status_lines(requests, PLAN_C_EDGES[:1], response) == [
+        "Conflict closed (simulation)", "\u2623 1 known OSV finding: severity unknown"]
+    assert after_overlay_classes(requests, PLAN_C_EDGES[:1], response) == ["after-closed", "after-findings"]
+
+    into_gone = [{"source": "flask", "target": "urllib3", "conflict": True}]
+    unchanged = _at("urllib3", "conflict", "1.23")
+    assert after_conflict_state(unchanged, into_gone, response) == "open"
+    assert after_status_lines(unchanged, into_gone, response) is None   # keeps its red status
+    assert after_overlay_classes(unchanged, into_gone, response) == []
+    changed = _at("urllib3", "conflict", "1.24.1")
+    assert after_status_lines(changed, into_gone, response) == [
+        "\u2716 Conflict not closed (simulation)", "\u25cb No known OSV record (does not mean safe)"]
+    assert after_overlay_classes(changed, into_gone, response) == ["after-changed", "after-open", "after-clean"]
+    assert after_conflict_state(changed, [], response) == "open"   # no torn artery known: no evidence
+
+
+def test_after_osv_text_never_guesses():
+    """**Validates: Requirements 7.8**"""
+    assert after_osv_text({"dedup_count": 1, "is_unknown": False, "worst_severity": "CRITICAL"}) == (
+        "\u2623 1 known OSV finding: CRITICAL")
+    assert after_osv_text({"dedup_count": 3}) == "\u2623 3 known OSV findings"   # counts only
+    assert after_osv_text({"dedup_count": 3, "worst_severity": "made up"}) == "\u2623 3 known OSV findings"
+    assert after_osv_text({"dedup_count": 2, "is_unknown": True}) == "? OSV status unknown"
+    assert after_osv_text(None) == "? OSV status unknown"
+    assert after_osv_kind({"dedup_count": 0}) == "clean"
+
+
+@pytest.mark.parametrize("response", [
+    None, {"resolution": {"ok": False, "resolved": None}, "osv_after": PLAN_C["osv_after"]},
+    {"resolution": {"ok": False, "inconclusive": True, "resolved": None}},
+])
+def test_no_after_state_without_a_constraint_pass(response):
+    node = _at("requests", "conflict", "2.19.0")
+    assert after_status_lines(node, PLAN_C_EDGES, response) is None
+    assert after_overlay_classes(node, PLAN_C_EDGES, response) == []
+    assert after_conflict_state(node, PLAN_C_EDGES, response) is None

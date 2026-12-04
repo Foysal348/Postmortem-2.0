@@ -113,6 +113,9 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
 }
 .brand { flex: 1 1 16rem; }
+/* The coffin from the browser tab (favicon.svg) before the title; decorative, the h1 text is the name. */
+.brand h1 { display: flex; align-items: center; gap: 0.3em; }
+.brand-logo { flex: none; width: 1.05em; height: 1.05em; filter: drop-shadow(0 0 6px rgba(255, 90, 90, 0.35)); }
 .tagline { margin: 0; color: var(--bone-dim); font-style: italic; font-size: 0.98rem; }
 
 .monitor {
@@ -412,11 +415,12 @@ a.btn { display: inline-block; text-decoration: none; }
 .legend details:not([open]) summary h2::after { content: " \25B8"; }
 /* one-line key while the legend is folded */
 .legend-gist { display: block; margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--bone-dim); }
+.legend-gist > span { display: block; margin: 0.15rem 0; }
 .legend details[open] .legend-gist { display: none; }
-/* Folded after a patient loads (app.js): the legend column shrinks so the slab gets the width. */
+/* Folded by default (app.js syncs the class): the legend column shrinks so the slab gets the width. */
 @media (min-width: 901px) {
   body.legend-collapsed { grid-template-columns: minmax(0, 1fr) auto; }
-  body.legend-collapsed .legend { max-width: 12rem; }
+  body.legend-collapsed .legend { max-width: 13rem; }
 }
 .legend-intro { font-size: 0.9rem; color: var(--bone-dim); margin: 0.25rem 0 0; }
 .legend-list { list-style: none; margin: 0; padding: 0; }
@@ -441,6 +445,7 @@ a.btn { display: inline-block; text-decoration: none; }
 /* markers */
 .swatch.has-findings { background: transparent; border: 2px solid var(--blood); box-shadow: 0 0 0 4px var(--ichor-glow), 0 0 12px var(--ichor-glow); }
 .swatch.has-findings.sev-unknown { box-shadow: 0 0 0 4px var(--ash-glow), 0 0 12px var(--ash-glow); }
+.swatch.no-wheel { background: transparent; border: 2px dashed var(--blood); color: var(--blood); }
 /* vessels */
 .swatch-edges { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 3px solid var(--bone-dim); }
 .swatch.edge-conflict { border-top: 4px dashed var(--blood); filter: drop-shadow(0 0 4px var(--blood-glow)); }
@@ -512,6 +517,12 @@ a.btn { display: inline-block; text-decoration: none; }
 .surgery-banner > #after-hide { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .after-title { color: var(--calm); }
 .after-honesty { font-weight: 600; color: var(--bone); }
+/* Phones: one column, the button under the title, so the text never wraps one word per line. */
+@media (max-width: 600px) {
+  .surgery-banner { grid-template-columns: minmax(0, 1fr); }
+  .surgery-banner > #surgery-restore,
+  .surgery-banner > #after-hide { grid-column: 1; grid-row: auto; justify-self: start; }
+}
 /* ---------- evidence drawer ---------- */
 
 .drawer {
@@ -556,6 +567,7 @@ a.btn { display: inline-block; text-decoration: none; }
 .ev dd { margin: 0; overflow-wrap: anywhere; }
 .ev-url { font-family: var(--font-mono); font-size: 0.85rem; overflow-wrap: anywhere; }
 .ev-link { overflow-wrap: anywhere; }
+.ev-time { white-space: nowrap; }
 .ev-card { margin: 0.4rem 0; padding: 0.5rem 0.7rem; border-left: 3px solid var(--blood); background: rgba(125, 22, 34, 0.16); border-radius: 4px; }
 .ev-strong { font-weight: 600; font-family: var(--font-mono); font-size: 0.92rem; }
 .ev-warn { color: var(--amber); font-weight: 600; }
@@ -584,11 +596,30 @@ a.btn { display: inline-block; text-decoration: none; }
 .swatch.after-changed { border: 4px solid var(--calm); background: #24202a; }
 .swatch.after-removed { opacity: 0.5; border-style: dashed; background: rgba(236, 228, 212, 0.08); }
 .swatch.after-healed { width: 36px; height: 0; margin-top: 0.7rem; border: 0; border-radius: 0; border-top: 5px solid var(--calm); }
+/* after-surgery state of an organ (R7.8) */
+.swatch.after-closed { border: 4px solid var(--calm); background: #24202a; }
+.swatch.after-open { border: 4px solid var(--blood); background: #3e1016; color: var(--blood); }
+.swatch.after-findings { border: 4px solid var(--calm); background: #23361b; color: var(--ichor); box-shadow: 0 0 10px rgba(155, 227, 122, 0.45); }
+.swatch.after-clean { border: 4px solid var(--calm); background: #1d2a2d; color: var(--calm); }
+.swatch.after-osv-unknown { border: 4px solid var(--calm); background: rgba(163, 172, 182, 0.18); color: var(--fog); }
+.swatch.after-calm { opacity: 0.45; border: 2px solid var(--bone-dim); background: #3a343d; }
 /* organ list during the after-state overlay */
 .organ[data-after="changed"] { outline: 3px solid var(--calm); outline-offset: 1px; }
 .organ[data-after="changed"] .organ-surgery { color: var(--calm); }
+.organ[data-after="unchanged"] { outline: 3px solid var(--calm); outline-offset: 1px; }
+.organ[data-after="unchanged"] .organ-surgery { color: var(--calm); }
 .organ[data-after="removed"] { border-style: dashed; }
 .organ[data-after="removed"] .organ-name { text-decoration: line-through; }
+/* R7.8: a row showing its after state drops the uploaded status colours and the
+   uploaded infection mark; only the after findings and an open conflict keep them. */
+.organ[data-after-osv] { border-left-color: var(--calm); }
+.organ[data-after-osv] .organ-glyph { color: var(--calm); }
+.organ[data-after-osv] .organ-status { color: var(--bone); }
+.organ[data-after-osv] .organ-name::after { content: none; }
+.organ[data-after-osv="findings"] .organ-glyph { color: var(--ichor); }
+.organ[data-after-osv="findings"] .organ-name::after { content: " \2623"; color: var(--ichor); font-weight: 400; }
+.organ[data-after-conflict="open"] { border-left-color: var(--blood); }
+.organ[data-after-conflict="open"] .organ-glyph { color: var(--blood); }
 
 /* ---------- operating theatre ---------- */
 
@@ -603,7 +634,9 @@ a.btn { display: inline-block; text-decoration: none; }
 .theatre h3 { margin: 0 0 0.3rem; color: var(--bone); }
 .theatre h4 { margin: 0.2rem 0 0.4rem; font-size: 1.2rem; }
 .theatre-lede { margin: 0 0 0.8rem; color: var(--bone-dim); }
-.theatre-grid { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+/* One column: the tray and the plans use the full width, the results sit below them
+   (side by side for Compare), so no column stands empty while pip rehearses. */
+.theatre-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
 .tray-count { font-family: var(--font-body); font-size: 0.95rem; color: var(--bone-dim); }
 .tray-list { margin: 0.3rem 0; padding-left: 1.4rem; }
 .tray-item { margin: 0 0 0.45rem; }
@@ -614,13 +647,27 @@ a.btn { display: inline-block; text-decoration: none; }
 .theatre-actions { justify-content: flex-start; margin: 0.6rem 0; }
 .theatre-status { min-height: 1.4em; color: var(--bone-dim); font-size: 0.92rem; }
 .plans { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid rgba(236, 228, 212, 0.12); }
-.plan-list { list-style: none; margin: 0 0 0.6rem; padding: 0; }
-.plan { margin: 0 0 0.6rem; }
+.plan-list {
+  list-style: none; margin: 0 0 0.6rem; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem;
+}
+.plan {
+  display: flex; flex-direction: column; margin: 0; padding: 0.6rem 0.8rem;
+  border: 1px solid var(--slab-edge); border-radius: 8px; background: rgba(0, 0, 0, 0.2);
+}
+.plan > .btn { align-self: flex-start; margin-top: auto; }
 .plan-title { margin: 0; font-weight: 600; }
 .plan .hint { margin: 0.15rem 0 0.35rem; }
 
 .theatre-results { display: grid; gap: 1rem; }
+.theatre-results:empty { display: none; }
 .theatre-results.compare { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+.theatre-results:not(.compare) > .result-card { max-width: 60rem; }
+/* Compare: one line per plan still in surgery, above the cards that are already in. */
+.theatre-results.compare > .compare-progress { grid-column: 1 / -1; }
+.compare-progress { margin: 0; font-style: italic; color: var(--bone-dim); }
+.compare-progress::before { content: "\2022  "; color: var(--amber); animation: progress-pulse 1.4s ease-in-out infinite; }
+@keyframes progress-pulse { 50% { opacity: 0.25; } }
 .result-card {
   padding: 0.8rem 1rem;
   border: 2px solid var(--slab-edge);
@@ -681,9 +728,6 @@ ul.result-ops { margin: 0.3rem 0; padding-left: 1.2rem; }
 }
 .drawer-surgery-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.45rem; }
 
-@media (max-width: 1000px) {
-  .theatre-grid { grid-template-columns: 1fr; }
-}
 /* ---------- footer ---------- */
 
 .footer { grid-area: foot; padding: 0.4rem 1.5rem 1rem; font-size: 0.85rem; color: var(--bone-dim); }

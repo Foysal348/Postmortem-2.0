@@ -149,14 +149,75 @@ async def test_favicon_ico_answers_with_the_svg_so_the_console_has_no_404(client
 
 
 async def test_legend_folds_to_a_one_line_key(page):
-    """P1-07: open on the cold slab; app.js folds it after a load (test_patient_view_js.py)."""
-    assert '<details id="legend-details" open>' in page
-    assert re.search(r'<summary id="legend-summary"><h2 id="legend-title">Legend</h2>'
-                     r'<span class="legend-gist">[^<]+</span></summary>', page)
+    """P1-07, task 19.1: folded on every screen, including the cold slab (only the user
+    opens it, test_patient_view_js.py), and the folded key says what each colour means."""
+    assert '<details id="legend-details">' in page
+    gist = re.search(r'<summary id="legend-summary"><h2 id="legend-title">Legend</h2>'
+                     r'<span class="legend-gist">((?:<span>[^<]+</span> ?)+)</span></summary>', page)
+    assert gist
+    lines = re.findall(r"<span>([^<]+)</span>", gist.group(1))
+    assert lines == ["Red diamond: conflict.", "Green hexagon: known OSV findings (infected, not healthy).",
+                     "Grey square in fog: Unknown.", "Dim circle: healthy.",
+                     "Dashed border: assumed version, not pinned.", "Open for the full key."]
     css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
     assert ".legend details[open] .legend-gist { display: none; }" in css
+    assert ".legend-gist > span { display: block; margin: 0.15rem 0; }" in css
     assert "body.legend-collapsed { grid-template-columns: minmax(0, 1fr) auto; }" in css
     assert "height: max(480px, calc(100vh - 20rem));" in css
+
+
+async def test_vulnerable_legend_says_green_is_not_healthy(page):
+    assert "green means infected here, never healthy" in html.unescape(page)
+
+
+async def test_header_shows_the_coffin_logo_before_the_title(client, page):
+    """Task 19.1: the favicon coffin, decorative (the h1 text is the accessible name), from 'self'."""
+    assert ('<h1><img class="brand-logo" src="/static/favicon.svg" alt="" aria-hidden="true" '
+            'width="40" height="40">PostMortem 2.0</h1>') in page
+    assert (await client.get("/static/favicon.svg")).status_code == 200
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    assert ".brand h1 { display: flex; align-items: center; gap: 0.3em; }" in css
+    assert "width: 1.05em; height: 1.05em;" in css
+
+
+async def test_json_report_link_names_itself(page):
+    """Task 19.1: the visible text says what the file is; the aria-label contains it."""
+    assert re.search(r'<a class="btn btn-bone" id="report-json" download href="#" '
+                     r'aria-label="Download the autopsy report \(JSON\)">Report \(JSON\)</a>', page)
+
+
+def test_banners_stack_to_one_column_on_phones():
+    """Task 19.1: below 600 px the title, the button and the text share one column."""
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    block = css[css.index("@media (max-width: 600px) {"):]
+    block = block[:block.index("\n}\n")]
+    assert ".surgery-banner { grid-template-columns: minmax(0, 1fr); }" in block
+    assert ".surgery-banner > #surgery-restore," in block and ".surgery-banner > #after-hide" in block
+    assert "grid-column: 1; grid-row: auto; justify-self: start;" in block
+    # The phone rule comes after the two-column rules it overrides (same specificity).
+    assert css.index("@media (max-width: 600px) {") > css.index(".surgery-banner > #after-hide { grid-column: 2;")
+
+
+def test_theatre_uses_the_full_width():
+    """Task 19.1 (judge D): no empty right column; plans side by side, results below."""
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    assert ".theatre-grid { display: grid; grid-template-columns: minmax(0, 1fr);" in css
+    assert "grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem;" in css
+    assert ".theatre-results:empty { display: none; }" in css
+    assert ".theatre-results.compare { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }" in css
+
+
+async def test_target_is_named_in_the_header_and_where_the_resolver_is_explained(page):
+    """Task 19.1: the explicit target appears twice on the page (header, theatre lede);
+    the scripts say "the target" instead of repeating it."""
+    target = "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)"
+    body = page[page.index("<body"):]
+    assert body.count(target) == 2
+    assert target not in json.dumps(VISUAL_LANGUAGE, ensure_ascii=False)  # the legend says "the analysis target"
+    assert f'<p class="target">Analysed for {target}</p>' in body
+    assert f"let pip rehearse it for {target}." in body
+    for script in (APP_JS, THEATRE_JS, DRAWER_JS):
+        assert "manylinux2014" not in script.read_text(encoding="utf-8"), script.name
 
 
 async def test_page_links_only_assets_that_exist(client, page):

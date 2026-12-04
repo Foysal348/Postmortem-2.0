@@ -54,3 +54,32 @@ The round-1 overall mean was about 3.5. Judge C's full suite run gave 1266 passe
   - PyPI version fetches are not retried (the one-off 502);
   - Simple API evidence is labelled `pypi-json`;
   - a 5-line cold analysis took 13.7 s.
+
+## Status
+
+Each round-3 finding and the task that dealt with it. Task 19 is in `.kiro/specs/postmortem/tasks.md`; its commit follows these docs.
+
+Where they agree:
+1. Not committed or pushed: the Kiro agent committed and pushed task 18 and the reviews on 3 Dec, 16:41-16:43 (`defa31d`, `d3be602`, `a336ba3`, `e31022d`, `866986f`, `4c07caa`). Task 19 is committed next.
+2. Overlay contradicts the verdict: 19.4 (R7.8). Changed organs show "Conflict closed (simulation)" and the known OSV findings for the version pip picked.
+3. `assumed` only from the required side: 19.3 (R4.3). Either side sets it; `assumed_side` and `requirer_version` name it, and Suggest a cure says so.
+4. Stale counts: 19.5. README, DEVPOST and KIRO_LOG give 1377 collected tests.
+5. No hook run inside the Kiro IDE: open (owner). 19.5 made the save hooks pass `"{{filePath}}"`.
+6. No video: open (owner).
+
+Other findings:
+- C, deeply nested JSON gives 500 without CSP: 19.2 (R11.8). 400 or 422 now, and every 500 carries the security headers.
+- C, memory peak from parallel wheel downloads: 19.2 (R11.7). At most 3 full wheel downloads at once.
+- C, no per-address limit on `/suggest` and `/versions`: 19.2 (R11.7). 10 and 30 per minute per address.
+- C, no memory or CPU limit on pip: 19.2 (R11.7). 1 GiB and 60 s CPU through `prlimit`, on Linux only.
+- D, 390 px banner, folded legend colours, Compare progress, copy polish (timestamps, target named once, "Report (JSON)", header counts): 19.1.
+- B, trailer, task-runner and R10 wording, `{{filePath}}`, the freeze, MCP browsing and the favicon fix: 19.5 (README, DEVPOST, KIRO_LOG, the hook files).
+- A, numpy 1.21.0 not flagged: 19.3 (R2.13), the "No wheel for the target" marker.
+- A, no retry after the one-off 502: 19.2 (R2.14), one retry for PyPI and OSV requests.
+- A, Simple API evidence labelled `pypi-json`: not changed in code (the evidence sources are fixed in `tech.md`); README Limitations says so (19.5).
+- A, 13.7 s cold analysis of 5 lines: no code change; README Limitations and DEVPOST say that cold time depends on the network (19.5).
+- The mid-run Compare capture (`screens/04-compare-a-b-c.png`): `docs/screenshots/*.png` were retaken from the task-19 code on 3 Dec with the Playwright MCP (complete Compare A, B and C; no console errors or warnings).
+
+Left for the owner:
+- Record the video and add its link to README and DEVPOST.
+- Capture one hook firing inside the Kiro IDE (an agent save under `app/` or `tests/`) and add the screenshot to `docs/screenshots/` and KIRO_LOG.

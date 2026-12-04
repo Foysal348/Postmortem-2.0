@@ -108,7 +108,10 @@ async def test_manifest_pin_wins_over_assumption():
     assert urllib3.status == NodeStatus.HEALTHY
     assert "urllib3" not in pypi.version_calls  # no assumption for a pinned manifest line
     [conflict] = detect_conflicts(dg)
-    assert (conflict.requirer, conflict.required, conflict.assumed) == ("requests", "urllib3", False)
+    # R4.3: urllib3 stays pinned, but the specifier was read from requests at its
+    # Assumed version 2.20.0, so the conflict is labelled assumed on the requirer side.
+    assert (conflict.requirer, conflict.required, conflict.assumed_side) == ("requests", "urllib3", "requirer")
+    assert conflict.assumed is True and conflict.requirer_version == Version("2.20.0")
 
 
 async def test_transitive_dependency_not_in_manifest_is_assumed_with_all_parent_specifiers():

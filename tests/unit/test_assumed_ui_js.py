@@ -91,6 +91,8 @@ const ev = (type, d) => document.dispatchEvent(new CustomEvent(type, { detail: d
       body: byId["drawer-body"].textContent,
       links: walk(byId["drawer-body"]).filter((n) => n.tagName === "A").map((n) => n.href),
       assumedLines: walk(byId["drawer-body"]).filter((n) => n.className === "ev-assumed").map((n) => n.textContent),
+      times: walk(byId["drawer-body"]).filter((n) => n.tagName === "TIME")
+        .map((n) => [n.textContent, n.getAttribute("datetime"), n.getAttribute("title")]),
     };
   }
   process.stdout.write(JSON.stringify({ organs, drawers }));
@@ -170,7 +172,10 @@ def test_drawer_shows_the_assumed_line_with_its_evidence(ui):
     assert six["title"] == "six 1.17.0 (assumed)"
     assert six["assumedLines"] == ["Assumed: newest version allowed by >=1.10, not pinned."]
     assert "https://pypi.org/simple/six/" in six["links"]
-    assert FETCHED in six["body"]
+    # Task 19.1: shown as "2026-12-01 10:00 UTC"; the exact value stays in the <time> element.
+    assert "Fetched at2026-12-01 10:00 UTC" in six["body"] and FETCHED not in six["body"]
+    assert six["times"] and all(t == ["2026-12-01 10:00 UTC", "2026-12-01T10:00:00.000Z", FETCHED]
+                                for t in six["times"])
     assert "1.17.0 (assumed, not pinned)" in six["body"]
     assert "pip may pick another version" in six["lede"] and "not healthy" in six["lede"]
 

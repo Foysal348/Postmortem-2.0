@@ -11,7 +11,8 @@ Flow:
    computed from the vector string, else "severity unknown" (R5.3, R5.5, R5.6).
 
 Every network/parse failure is converted into an Unknown PackageVulns with a
-reason; no exception leaves query_vulnerabilities (R2.8, R2.10).
+reason; no exception leaves query_vulnerabilities (R2.8, R2.10). A timeout,
+connection error or HTTP 5xx is retried once first (R2.14, app.metadata.retry_once).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import httpx
 from packaging.utils import canonicalize_name
 
 from app.cache import Cache
+from app.metadata import is_server_error, retry_once
 from app.models import (
     Advisory,
     Evidence,
@@ -358,7 +360,8 @@ def _failure_reason(exc: Exception) -> str:
 
 async def _post_batch(client: httpx.AsyncClient, items: list[dict]) -> list[dict]:
     """POST one querybatch request; return results aligned with items."""
-    response = await client.post(OSV_QUERYBATCH_URL, json={"queries": items})
+    # One retry after a timeout, connection error or HTTP 5xx (R2.14).
+    response = await retry_once(lambda: client.post(OSV_QUERYBATCH_URL, json={"queries": items}), is_server_error)
     response.raise_for_status()
     body = response.json()
     if not isinstance(body, dict):
@@ -447,7 +450,7 @@ async def _fetch_detail(
     if entry is not None and isinstance(entry[0], dict):
         return entry
     async with sem:
-        response = await client.get(_detail_url(osv_id))
+        response = await retry_once(lambda: client.get(_detail_url(osv_id)), is_server_error)  # R2.14
     response.raise_for_status()
     record = response.json()
     if not isinstance(record, dict):

@@ -29,9 +29,14 @@ server-side temp file and is left out of the report.
 
 Assumed versions (R10.2): the organs, conflicts and OSV tables have an "Assumed"
 column ("no", or "yes (newest allowed by <spec>)"), the JSON carries the organ's
-`version_source`, `assumed_spec` and `version_evidence`, the conflict's `assumed` and
-the OSV package's `assumed`/`assumed_spec`, and the summary explains Assumed and
-unpinned-ok in one sentence (ASSUMED_DEFINITION).
+`version_source`, `assumed_spec` and `version_evidence`, the conflict's `assumed`,
+`assumed_side` and `requirer_version` (R4.3: the conflicts table names the assumed
+side, see assumed_conflict_text) and the OSV package's `assumed`/`assumed_spec`, and the
+summary explains Assumed and unpinned-ok in one sentence (ASSUMED_DEFINITION).
+
+No wheel for the target (R2.13): an organ whose `target_wheel` is False says so in
+its Status cell and in a "No wheel for the target" list with the file-list evidence;
+the JSON carries `target_wheel` and `target_wheel_evidence`.
 
 Wording follows the principles: a resolver success is "Constraints satisfied -
 runtime not tested", Unknown is never called healthy, a known OSV finding is not
@@ -86,6 +91,11 @@ UNPINNED_OK_MEANING = (
     "for that version. Never counted as healthy; pip may pick another version."
 )
 ASSUMED_SOURCE = "assumed-latest"
+NO_WHEEL_MEANING = (
+    "PyPI lists files for these pinned versions, but none is a wheel for CPython 3.12 "
+    "manylinux2014_x86_64 (from file names and Requires-Python only). The status is unchanged; "
+    "a release with no wheel at all is listed as Unknown instead."
+)
 
 STATUS_ORDER = ("healthy", "unpinned-ok", "conflict", "vulnerable", "unknown")
 STATUS_MEANING = {
@@ -218,6 +228,8 @@ def build_report(
                 version_source=n.get("version_source"),
                 assumed_spec=n.get("assumed_spec"),
                 version_evidence=_evidence(n.get("version_evidence")),
+                target_wheel=n.get("target_wheel") if isinstance(n.get("target_wheel"), bool) else None,
+                target_wheel_evidence=_evidence(n.get("target_wheel_evidence")),
             )
             for n in nodes.values()
         ],
@@ -389,11 +401,47 @@ def _organs_md(organs: list[ReportOrgan]) -> list[str]:
     if not organs:
         return out + ["No organs."]
     rows = [
-        [code(o.id), code(o.version), "yes" if o.is_root else "no", _assumed_organ_md(o), text(o.status.value),
+        [code(o.id), code(o.version), "yes" if o.is_root else "no", _assumed_organ_md(o), _status_md(o),
          _evidence_md(o.evidence)]
         for o in organs
     ]
-    return out + _table(["Package", "Version", "In manifest", "Assumed", "Status", "Metadata evidence"], rows)
+    out += _table(["Package", "Version", "In manifest", "Assumed", "Status", "Metadata evidence"], rows)
+    no_wheel = [o for o in organs if o.target_wheel is False]
+    if no_wheel:
+        out += ["", "### No wheel for the target", "", text(NO_WHEEL_MEANING), ""]
+        out += [f"- {text(no_wheel_text(o.id, o.version) + '.')} File list: {_evidence_md(o.target_wheel_evidence)}"
+                for o in no_wheel]
+    return out
+
+
+def no_wheel_text(package: str, version: Optional[str]) -> str:
+    """R2.13: 'No wheel for the target: pip cannot install numpy 1.21.0 there'."""
+    return f"No wheel for the target: pip cannot install {package}{' ' + version if version else ''} there"
+
+
+def _status_md(o: ReportOrgan) -> str:
+    status = text(o.status.value)
+    return f"{status}; no wheel for the target" if o.target_wheel is False else status
+
+
+def assumed_conflict_text(c: Conflict) -> str:
+    """
+    R4.3: the conflicts table's Assumed cell, naming the assumed side, e.g. 'yes: the
+    requirer is at an assumed version (pandas 2.3.2): pip may pick an older pandas
+    that accepts numpy 1.21.0'.
+    """
+    side = c.assumed_side
+    if side is None:
+        return "no"
+    parts = []
+    if side in ("required", "both"):
+        parts.append(f"the required package is at an assumed version ({c.required} {c.pinned_version}): "
+                     f"pip may pick another {c.required}")
+    if side in ("requirer", "both"):
+        at = f"{c.requirer} {c.requirer_version}" if c.requirer_version is not None else c.requirer
+        parts.append(f"the requirer is at an assumed version ({at}): pip may pick an older {c.requirer} "
+                     f"that accepts {c.required} {c.pinned_version}")
+    return "yes: " + "; ".join(parts)
 
 
 def _conflicts_md(conflicts: list[Conflict]) -> list[str]:
@@ -406,7 +454,7 @@ def _conflicts_md(conflicts: list[Conflict]) -> list[str]:
             code(c.required),
             code(c.specifier),
             code(str(c.pinned_version)),
-            "yes: on an assumed version, pip may pick another" if c.assumed else "no",
+            text(assumed_conflict_text(c)),
             code(c.evidence.source.value),
             link(c.evidence.url),
             _iso(c.evidence.fetched_at),
@@ -471,7 +519,8 @@ def _unknowns_md(unknowns: list[ReportUnknown]) -> list[str]:
     out = ["## Unknowns (fog)", "", text(UNKNOWN_DEFINITION), ""]
     if not unknowns:
         return out + ["No unknown nodes."]
-    return out + [f"- {code(u.id)}: {text(u.reason or 'no reason recorded')}. Evidence: {_evidence_md(u.evidence)}"
+    # The full stop goes inside text(): a reason ending in "www" plus "." would autolink (R11.6).
+    return out + [f"- {code(u.id)}: {text((u.reason or 'no reason recorded') + '.')} Evidence: {_evidence_md(u.evidence)}"
                   for u in unknowns]
 
 

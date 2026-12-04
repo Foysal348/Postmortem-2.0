@@ -25,7 +25,7 @@
 
   <header class="topbar">
     <div class="brand">
-      <h1>PostMortem 2.0</h1>
+      <h1><img class="brand-logo" src="/static/favicon.svg" alt="" aria-hidden="true" width="40" height="40">PostMortem 2.0</h1>
       <p class="tagline">{{ tagline }}</p>
     </div>
 
@@ -120,7 +120,7 @@
       <div id="report" class="report-actions" hidden>
         <div class="actions">
           <a class="btn btn-bone" id="report-md" download href="#">Download the autopsy report (Markdown)</a>
-          <a class="btn btn-bone" id="report-json" download href="#" aria-label="Download the autopsy report (JSON)">JSON</a>
+          <a class="btn btn-bone" id="report-json" download href="#" aria-label="Download the autopsy report (JSON)">Report (JSON)</a>
         </div>
         <p id="report-hint" class="hint">Includes the declared graph, conflicts with evidence, known OSV findings, unknowns and the last rehearsed surgery.</p>
       </div>
@@ -161,8 +161,8 @@
   </main>
 
   <aside class="legend" aria-labelledby="legend-title">
-    <details id="legend-details" open>
-      <summary id="legend-summary"><h2 id="legend-title">Legend</h2><span class="legend-gist">Colour and shape show status, the label names it, fog means Unknown. Open for the key.</span></summary>
+    <details id="legend-details">
+      <summary id="legend-summary"><h2 id="legend-title">Legend</h2><span class="legend-gist"><span>Red diamond: conflict.</span> <span>Green hexagon: known OSV findings (infected, not healthy).</span> <span>Grey square in fog: Unknown.</span> <span>Dim circle: healthy.</span> <span>Dashed border: assumed version, not pinned.</span> <span>Open for the full key.</span></span></summary>
       <p class="legend-intro">Colour, shape and label show each organ&rsquo;s status and its worst known severity; conflicts and critical or high findings breathe fastest and glow brightest, and healthy organs stay dim and almost still. Fog means no evidence; a dashed border means the version is assumed, not pinned, so the organ is never healthy. With reduced motion the labels still name every state and severity.</p>
       {% for key, title in legend_sections %}
       <h3>{{ title }}</h3>

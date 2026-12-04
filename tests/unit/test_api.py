@@ -294,6 +294,8 @@ async def test_sample_graph_shape(api):
             "pinned_version": "1.24.1",
             "evidence": graph["conflicts"][0]["evidence"],
             "assumed": False,  # R10.3: urllib3 is pinned in the manifest, not Assumed
+            "assumed_side": None,  # R4.3: requests is pinned too
+            "requirer_version": "2.19.0",
         }
     ]
     assert graph["conflicts"][0]["evidence"]["source"] == "pypi-json"
@@ -439,6 +441,7 @@ async def test_index_serves_the_page(api):
     res = await client.get("/")
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/html")
-    assert "<h1>PostMortem 2.0</h1>" in res.text
+    # The h1 starts with the decorative coffin logo (task 19.1); its text stays the name.
+    assert re.search(r"<h1><img [^>]*>PostMortem 2\.0</h1>", res.text)
     assert "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)" in res.text
     assert 'href="/api"' in res.text

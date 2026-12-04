@@ -17,10 +17,15 @@ import pytest
 from app.visual import (
     SEVERITY_UNKNOWN,
     VISUAL_LANGUAGE,
+    after_conflict_state,
     after_edge_classes,
     after_edge_kind,
     after_node_classes,
     after_node_kind,
+    after_osv_kind,
+    after_osv_text,
+    after_overlay_classes,
+    after_status_lines,
     after_version,
     ecg_state,
     edge_classes,
@@ -29,6 +34,7 @@ from app.visual import (
     node_kind,
     node_assumed,
     node_breath_ms,
+    node_no_wheel,
     node_marker,
     node_urgent,
     severity_text,
@@ -52,6 +58,7 @@ const out = {
   nodes: c.nodes.map(([n, vul]) => ({
     kind: v.nodeKind(n, vul), marker: v.nodeMarker(n, vul), classes: v.nodeClasses(c.table, n, vul),
     breath: v.nodeBreathMs(c.table, n, vul), urgent: v.nodeUrgent(n, vul), assumed: v.nodeAssumed(n),
+    noWheel: v.nodeNoWheel(n),
     worst: v.worstSeverity(n, vul), severity: v.severityText(n, vul),
   })),
   edges: c.edges.map(([e, byId]) => ({ kind: v.edgeKind(e, byId), classes: v.edgeClasses(c.table, e, byId) })),
@@ -68,6 +75,11 @@ const out = {
   afterEdges: c.afterEdges.map(([e, r]) => ({
     kind: v.afterEdgeKind(e, r), classes: v.afterEdgeClasses(c.table, e, r),
   })),
+  afterStates: c.afterStates.map(([n, edges, r]) => ({
+    conflict: v.afterConflictState(n, edges, r), lines: v.afterStatusLines(c.table, n, edges, r),
+    classes: v.afterOverlayClasses(c.table, n, edges, r),
+  })),
+  afterOsv: c.afterOsv.map((entry) => ({ kind: v.afterOsvKind(entry), text: v.afterOsvText(c.table, entry) })),
 };
 process.stdout.write(JSON.stringify(out));
 """
@@ -133,6 +145,15 @@ NODE_CASES = [
     (_assumed("a", "unknown", 1), _vulns("a", "LOW")),
     (_assumed("a", "unpinned-ok", source="pinned"), {}),
     (_assumed("a", "unpinned-ok", source=None), {}),
+    # No wheel for the target (R2.13): only an exact false gives the marker.
+    ({**_node("a", "conflict"), "target_wheel": False}, {}),
+    ({**_node("a", "healthy"), "target_wheel": False}, {}),
+    ({**_node("a", "vulnerable", 1), "target_wheel": False}, _vulns("a", "HIGH")),
+    ({**_node("a", "unknown", 1), "target_wheel": False}, _vulns("a", "LOW")),
+    ({**_node("a", "healthy"), "target_wheel": True}, {}),
+    ({**_node("a", "healthy"), "target_wheel": None}, {}),
+    ({**_node("a", "healthy"), "target_wheel": 0}, {}),
+    ({**_node("a", "healthy"), "target_wheel": "false"}, {}),
 ]
 
 
@@ -221,6 +242,49 @@ AFTER_EDGE_CASES = [
     ({"source": "requests", "target": "chardet", "conflict": False}, PASS),
 ] + [({"source": "requests", "target": "urllib3", "conflict": True}, r) for r in NO_OVERLAY]
 
+# R7.8: the after state of an organ, from a Plan C-like passing response with osv_after.
+OSV_AFTER_CASES = [
+    {"dedup_count": 2, "is_unknown": False, "worst_severity": "HIGH"},
+    {"dedup_count": 1, "is_unknown": False, "worst_severity": "MODERATE"},
+    {"dedup_count": 3, "is_unknown": False, "worst_severity": None},
+    {"dedup_count": 3, "is_unknown": False},
+    {"dedup_count": 2, "is_unknown": False, "worst_severity": "BOGUS"},
+    {"dedup_count": 0, "is_unknown": False, "worst_severity": None},
+    {"dedup_count": None, "is_unknown": True, "worst_severity": None},
+    {"dedup_count": 2, "is_unknown": True},
+    {"dedup_count": -1},
+    {"dedup_count": True},
+    {"dedup_count": "2"},
+    {},
+    None,
+]
+PASS_C = {"resolution": {"ok": True, "resolved": {"requests": "2.34.2", "urllib3": "2.8.0", "flask": "3.1.3",
+                                                  "chardet": "3.0.4", "markupsafe": "3.0.4", "solo": "1.0"}},
+          "osv_after": {"requests": {"dedup_count": 2, "is_unknown": False, "worst_severity": "HIGH"},
+                        "urllib3": {"dedup_count": 0, "is_unknown": False, "worst_severity": None},
+                        "flask": {"dedup_count": 0, "is_unknown": False, "worst_severity": None},
+                        "chardet": {"dedup_count": 0, "is_unknown": False, "worst_severity": None},
+                        "markupsafe": {"dedup_count": None, "is_unknown": True, "worst_severity": None},
+                        "solo": {"dedup_count": 0, "is_unknown": False, "worst_severity": None}}}
+EDGES_C = [{"source": "requests", "target": "urllib3", "conflict": True},
+           {"source": "requests", "target": "chardet", "conflict": False},
+           {"source": "gone", "target": "solo", "conflict": True}]
+AFTER_STATE_CASES = [
+    (_node("requests", "conflict") | {"version": "2.19.0"}, EDGES_C, PASS_C),
+    (_node("urllib3", "conflict") | {"version": "1.24.1"}, EDGES_C, PASS_C),
+    (_node("urllib3", "conflict") | {"version": "2.8.0"}, EDGES_C, PASS_C),
+    (_node("solo", "conflict") | {"version": "1.0"}, EDGES_C, PASS_C),
+    (_node("solo", "conflict") | {"version": "0.9"}, EDGES_C, PASS_C),
+    (_node("urllib3", "conflict") | {"version": "1.24.1"}, [], PASS_C),
+    (_node("flask", "vulnerable", 4) | {"version": "0.12.2"}, EDGES_C, PASS_C),
+    (_node("markupsafe", "unknown") | {"version": "1.0"}, EDGES_C, PASS_C),
+    (_node("chardet", "healthy") | {"version": "3.0.4"}, EDGES_C, PASS_C),
+    (_node("gone", "vulnerable", 1) | {"version": "1.0"}, EDGES_C, PASS_C),
+    (_node("flask", "vulnerable", 4) | {"version": "0.12.2"}, EDGES_C, {**PASS_C, "osv_after": None}),
+    (_node("flask", "vulnerable", 4) | {"version": "0.12.2"}, EDGES_C, {**PASS_C, "osv_after": ["flask"]}),
+    (_node("constructor", "healthy") | {"version": "0.1"}, None, {**PASS, "osv_after": {}}),
+] + [(_node("urllib3", "conflict") | {"version": "1.24.1"}, EDGES_C, r) for r in NO_OVERLAY]
+
 
 @pytest.fixture(scope="module")
 def js_results(tmp_path_factory):
@@ -237,10 +301,12 @@ def js_results(tmp_path_factory):
         "surgeryEdges": [list(c) for c in SURGERY_EDGE_CASES],
         "afterNodes": [list(c) for c in AFTER_NODE_CASES],
         "afterEdges": [list(c) for c in AFTER_EDGE_CASES],
+        "afterStates": [list(c) for c in AFTER_STATE_CASES],
+        "afterOsv": OSV_AFTER_CASES,
     }), encoding="utf-8")
     done = subprocess.run(
         [NODE, str(runner), str(VISUAL_JS), str(cases)],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -256,6 +322,7 @@ def test_node_rules_match_python(js_results, index):
         "breath": node_breath_ms(node, vulns),
         "urgent": node_urgent(node, vulns),
         "assumed": node_assumed(node),
+        "noWheel": node_no_wheel(node),
         "worst": worst_severity(node, vulns),
         "severity": severity_text(node, vulns),
     }
@@ -311,3 +378,21 @@ def test_after_edge_rules_match_python(js_results, index):
         "kind": after_edge_kind(edge, response),
         "classes": after_edge_classes(edge, response),
     }
+
+
+@pytest.mark.parametrize("index", range(len(AFTER_STATE_CASES)))
+def test_after_state_rules_match_python(js_results, index):
+    """**Validates: Requirements 7.8**"""
+    node, edges, response = AFTER_STATE_CASES[index]
+    assert js_results["afterStates"][index] == {
+        "conflict": after_conflict_state(node, edges, response),
+        "lines": after_status_lines(node, edges, response),
+        "classes": after_overlay_classes(node, edges, response),
+    }
+
+
+@pytest.mark.parametrize("index", range(len(OSV_AFTER_CASES)))
+def test_after_osv_text_matches_python(js_results, index):
+    """**Validates: Requirements 7.8**"""
+    entry = OSV_AFTER_CASES[index]
+    assert js_results["afterOsv"][index] == {"kind": after_osv_kind(entry), "text": after_osv_text(entry)}

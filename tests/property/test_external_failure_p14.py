@@ -13,9 +13,11 @@ caps are lowered for the test) and a wheel URL on a foreign host.
 The real code runs under each failure: `recover_metadata`, `query_vulnerabilities`,
 `build_declared_graph_async` (recover_metadata + fetch_versions on one client) and
 `app.main.analyse` end to end. Each must return a result whose affected entries are
-Unknown with a recorded reason, and must not raise.
+Unknown with a recorded reason, and must not raise. Transient failures are retried once
+first (R2.14); the failure modes above fail on every call, so the retry fails too. The
+last property makes only the first call fail and expects a valid result.
 
-**Validates: Requirements 2.7, 2.8, 2.9, 2.10**
+**Validates: Requirements 2.7, 2.8, 2.9, 2.10, 2.14**
 """
 
 from __future__ import annotations
@@ -401,3 +403,79 @@ def test_no_crash_on_external_failure_analyse(text, json_mode, simple_mode, osv_
 
     payload = graph_json(Patient(id="p14", validation=validation, analysis=analysis))
     assert payload["nodes"] and all(n["status"] == "unknown" for n in payload["nodes"])
+
+
+# --- one retry (R2.14) ---------------------------------------------------------------------
+
+_transient_once = _evenly(
+    st.tuples(st.just("connect"), st.sampled_from(["ConnectError", "ReadError", "RemoteProtocolError"])),
+    st.tuples(st.just("timeout"), st.sampled_from(["ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout"])),
+    _http_5xx,
+)
+SERVICES = ["pypi-json", "wheel", "simple", "osv-batch", "osv-detail"]
+
+
+def _service_of(request: httpx.Request) -> str:
+    host, path = request.url.host, request.url.path
+    if host == "api.osv.dev":
+        return "osv-batch" if path == "/v1/querybatch" else "osv-detail"
+    if host == "pypi.org":
+        return "simple" if path.startswith("/simple/") else "pypi-json"
+    return "wheel"
+
+
+def _healthy_handler(service: str, mode: tuple, calls: list[str]):
+    """Every service answers well, except the first call to `service`, which fails with `mode`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hit = _service_of(request)
+        calls.append(hit)
+        if hit == service and calls.count(hit) == 1:
+            return _respond(mode, request)
+        if hit == "osv-batch":
+            n = len(json.loads(request.content)["queries"])
+            return httpx.Response(200, json={"results": [{"vulns": [{"id": "GHSA-p14-0", "modified":
+                                                                     "2024-01-01T00:00:00Z"}]}] * n})
+        if hit == "osv-detail":
+            return httpx.Response(200, json={"id": "GHSA-p14-0", "database_specific": {"severity": "LOW"}})
+        if hit == "simple":
+            return httpx.Response(200, json={"files": [{"filename": "alpha-1.0-py3-none-any.whl"}]})
+        if hit == "pypi-json":
+            name, version = request.url.path.split("/")[2:4]
+            release = _release(name, version, ("ok", None))
+            if service != "wheel":
+                release["info"]["requires_dist"] = ["six"]
+            return httpx.Response(200, json=release)
+        return httpx.Response(200, content=_good_wheel("six"))
+
+    return handler
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.sampled_from(SERVICES), _transient_once)
+def test_one_transient_failure_is_retried(service, mode):
+    """Feature: postmortem, Property 14 (R2.14 extension): a timeout, connection error or
+    HTTP 5xx followed by a good answer is retried once and gives a valid result, not Unknown.
+
+    **Validates: Requirements 2.14, 2.10**
+    """
+    from app.surgery.versions import fetch_versions
+
+    event(f"{service}: {mode[0]}")
+    calls: list[str] = []
+    handler = _healthy_handler(service, mode, calls)
+    if service in ("pypi-json", "wheel"):
+        [req] = validate_manifest("alpha==1.0\n").requirements
+        result = _run(lambda c, cache: recover_metadata(req, cache, c), handler)
+        assert not result.is_unknown, result.unknown_reason
+        assert [d.target for d in result.dependencies] == ["six"]
+        expected = EvidenceSource.WHEEL_METADATA if service == "wheel" else EvidenceSource.PYPI_JSON
+        assert result.evidence.source == expected
+    elif service == "simple":
+        index = _run(lambda c, cache: fetch_versions("alpha", cache, c), handler)
+        assert [str(v) for v in index.releases] == ["1.0"]
+    else:
+        result = _run(lambda c, cache: query_vulnerabilities([("alpha", "1.0")], cache, c), handler)
+        pv = result.per_package[("alpha", "1.0")]
+        assert not pv.is_unknown and pv.dedup_count == 1, pv.unknown_reason
+    assert calls.count(service) == 2

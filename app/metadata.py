@@ -11,18 +11,21 @@ The recovery flow for a pinned package@version:
    Requires-Dist lines are cached, so a warm cache makes no network request.
 3. Stage 3: If no wheel exists, mark as Unknown (R2.3)
 
-All failures are caught and converted to Unknown results (R2.10).
+All failures are caught and converted to Unknown results (R2.10). A timeout, connection
+error or HTTP 5xx is retried once first (R2.14, retry_once); failures are never cached.
 Every edge carries evidence of its source (R2.4).
 Unpinned nodes skip all fetching (R2.6).
 """
 
+import asyncio
 import hashlib
 import io
 import json
 import re
+import weakref
 import zipfile
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -57,6 +60,72 @@ MAX_WHEEL_BYTES = 64 * 1024 * 1024  # a whole wheel, as downloaded (decoded byte
 MAX_METADATA_FILE_BYTES = 2 * 1024 * 1024  # the PEP 658 <wheel url>.metadata file
 MAX_METADATA_ENTRY_BYTES = 2 * 1024 * 1024  # the .dist-info/METADATA entry in the zip
 
+# R11.7: full wheel downloads running at once, across the whole app (per event loop;
+# the app runs one). graph.py fetches 10 packages at a time and two cold analyses may
+# run together, so without this up to 20 bodies of up to 64 MiB could sit in memory on
+# a 512 MB instance. PEP 658 .metadata files are not gated: each is capped at 2 MiB
+# (MAX_METADATA_FILE_BYTES), so 20 at once stay under 40 MiB, and they are the common
+# path, so gating them would only slow cold analyses down.
+WHEEL_DOWNLOAD_CONCURRENCY = 3
+
+# R2.14: one retry after a transient failure (timeout, connection error, HTTP 5xx),
+# after this pause. Shared by metadata.py, osv.py and surgery/versions.py; read at call
+# time, so tests set it to 0. A 4xx answer and a cap refusal (R11.4) are not retried.
+RETRY_PAUSE_SECONDS = 0.5
+TRANSIENT_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
+
+_T = TypeVar("_T")
+
+
+def is_transient(exc: BaseException) -> bool:
+    """A timeout, a connection error or an HTTP 5xx status error (R2.14)."""
+    if isinstance(exc, TRANSIENT_ERRORS):
+        return True
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+
+
+def is_server_error(response: object) -> bool:
+    """An httpx.Response with an HTTP 5xx status."""
+    return isinstance(response, httpx.Response) and response.status_code >= 500
+
+
+async def retry_once(
+    call: Callable[[], Awaitable[_T]], retry_if: Optional[Callable[[_T], bool]] = None
+) -> _T:
+    """
+    Run `call`; after a transient exception, or a result `retry_if` marks as failed
+    (an HTTP 5xx response), pause RETRY_PAUSE_SECONDS and run it once more (R2.14).
+    The second outcome is returned or raised as it is, so callers keep their own
+    failure handling (R2.10). Other exceptions propagate at once.
+    """
+    try:
+        result = await call()
+    except Exception as exc:
+        if not is_transient(exc):
+            raise
+    else:
+        if retry_if is None or not retry_if(result):
+            return result
+    await asyncio.sleep(RETRY_PAUSE_SECONDS)
+    return await call()
+
+
+_wheel_gates: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _wheel_gate() -> asyncio.Semaphore:
+    """The semaphore for full wheel downloads on the running event loop (R11.7).
+
+    One per loop: an asyncio.Semaphore is bound to the loop it first waits on, and tests
+    run many loops in one process."""
+    loop = asyncio.get_running_loop()
+    gate = _wheel_gates.get(loop)
+    if gate is None:
+        gate = _wheel_gates[loop] = asyncio.Semaphore(WHEEL_DOWNLOAD_CONCURRENCY)
+    return gate
+
 
 class _Refused(Exception):
     """A download or zip entry was refused (R11.4); the message is the Unknown reason."""
@@ -88,21 +157,40 @@ def _check_download_url(url: str) -> None:
 
 
 async def _download_capped(
-    http_client: httpx.AsyncClient, url: str, cap: int, what: str, raise_for_status: bool
+    http_client: httpx.AsyncClient, url: str, cap: int, what: str, raise_for_status: bool,
+    gated: bool = False,
 ) -> Optional[bytes]:
     """
     Stream one file and stop as soon as it passes `cap` bytes (R11.4).
 
     Returns the body, or None for a non-200 answer when raise_for_status is False.
-    A declared or actual size over the cap raises _Refused; the rest of the body is
-    never read.
+    A declared or actual size over the cap raises _Refused (never retried); the rest of
+    the body is never read. A timeout, connection error or HTTP 5xx is retried once
+    (R2.14). `gated` downloads wait for a WHEEL_DOWNLOAD_CONCURRENCY slot (R11.7); the
+    slot is not held during the retry pause.
     """
     _check_download_url(url)
+
+    async def once() -> Optional[bytes]:
+        if not gated:
+            return await _stream_capped(http_client, url, cap, what)
+        async with _wheel_gate():
+            return await _stream_capped(http_client, url, cap, what)
+
+    try:
+        return await retry_once(once)
+    except httpx.HTTPStatusError:
+        if raise_for_status:
+            raise
+        return None
+
+
+async def _stream_capped(http_client: httpx.AsyncClient, url: str, cap: int, what: str) -> Optional[bytes]:
+    """One capped GET. A 3xx/4xx/5xx raises HTTPStatusError; another non-200 2xx is None."""
     too_big = f"Refused {what} over {_mb(cap)}"
     async with http_client.stream("GET", url) as response:
         if response.status_code != 200:
-            if raise_for_status:
-                response.raise_for_status()
+            response.raise_for_status()
             return None
         declared = response.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > cap:
@@ -120,8 +208,26 @@ async def _download_capped(
 class _FallThrough:
     """Stage 1 found no requires_dist: carries the release JSON on to Stage 2."""
 
-    def __init__(self, release_data: dict):
+    def __init__(self, release_data: dict, file_facts: Optional[dict] = None):
         self.release_data = release_data
+        self.file_facts = file_facts or {}
+
+
+def _file_facts(release_data: dict, url: str, fetched_at: Optional[datetime]) -> dict:
+    """
+    R2.13: target_wheel (and its evidence) from the release JSON's `urls[]`, which
+    Stage 1 already holds, so no extra request. The tag rules live in
+    app.surgery.versions (imported here because that module imports this one).
+    """
+    from app.surgery.versions import pinned_target_wheel
+
+    target_wheel = pinned_target_wheel(release_data.get("urls"))
+    if target_wheel is None:
+        return {}
+    evidence = Evidence(
+        source=EvidenceSource.PYPI_JSON, url=url, fetched_at=fetched_at or datetime.now(timezone.utc)
+    )
+    return {"target_wheel": target_wheel, "target_wheel_evidence": evidence}
 
 
 class MetadataRecoveryError(Exception):
@@ -183,9 +289,10 @@ async def recover_metadata(
             req.canonical_name, version_str, release_data, cache, http_client
         )
         if result is not None:
-            return result
+            return result.model_copy(update=stage1.file_facts)
 
-        # Stage 3: Unknown (R2.3)
+        # Stage 3: Unknown (R2.3). No wheel at all: this reason already says so, so
+        # target_wheel stays None and the organ does not report it twice (R2.13).
         return MetadataResult(
             package_name=req.canonical_name,
             version=version_str,
@@ -249,8 +356,8 @@ async def _stage1_pypi_json(
         cached_response, fetched_at = entry if entry is not None else (None, None)
 
         if cached_response is None:
-            # Fetch from PyPI using versioned endpoint
-            response = await http_client.get(url)
+            # Fetch from PyPI using versioned endpoint (one retry if transient, R2.14)
+            response = await retry_once(lambda: http_client.get(url), is_server_error)
 
             if response.status_code == 404:
                 # R2.9: Package or version not found on PyPI
@@ -303,6 +410,8 @@ async def _stage1_pypi_json(
         if requires_dist:
             requires_dist = [r for r in requires_dist if isinstance(r, str)]
 
+        file_facts = _file_facts(cached_response, url, fetched_at)
+
         if requires_dist and len(requires_dist) > 0:
             # Stage 1 success: parse requires_dist
             edges = _parse_requires_dist(
@@ -323,12 +432,13 @@ async def _stage1_pypi_json(
                     fetched_at=fetched_at or datetime.now(timezone.utc),
                 ),
                 error=None,
+                **file_facts,
             )
 
         # requires_dist is empty or missing; fall through to Stage 2
         # This is intentional: some packages have empty requires_dist in PyPI JSON
         # but have dependencies listed in wheel METADATA (e.g., flask 0.12.2)
-        return _FallThrough(cached_response)
+        return _FallThrough(cached_response, file_facts)
 
     except httpx.TimeoutException:
         # R2.7: PyPI timeout
@@ -431,7 +541,7 @@ async def _read_wheel_metadata(
             except UnicodeDecodeError:
                 pass
     wheel_bytes = await _download_capped(
-        http_client, wheel_url, MAX_WHEEL_BYTES, "wheel download", raise_for_status=True
+        http_client, wheel_url, MAX_WHEEL_BYTES, "wheel download", raise_for_status=True, gated=True
     )
     if wheel_bytes is None:
         return None, wheel_url

@@ -972,6 +972,73 @@
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796281301179
       }
+    ],
+    "19.1 Header logo and front-end polish": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796295059742
+      },
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796296593862
+      }
+    ],
+    "19.2 Server robustness and limits": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796296595226
+      },
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796300053860
+      }
+    ],
+    "19.3 Honest conflicts and wheels": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796300062780
+      },
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796305549401
+      }
+    ],
+    "19.4 After-surgery overlay shows the after state": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796305551857
+      },
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796308759079
+      }
+    ],
+    "19.5 Kiro evidence and docs": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796308759387
+      },
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796311415869
+      }
+    ],
+    "19. Round-3 review fixes (docs/reviews/round3/summary.md)": [
+      {
+        "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796311416766
+      }
     ]
   }
 }

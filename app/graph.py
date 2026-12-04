@@ -167,6 +167,16 @@ def _unknown_evidence() -> Evidence:
     return Evidence(source=EvidenceSource.UNKNOWN, url=None, fetched_at=datetime.now(timezone.utc))
 
 
+def _wheel_fields(result: Optional[MetadataResult]) -> dict:
+    """
+    R2.13: a pinned node's target-wheel fact from its metadata lookup (the release
+    JSON file list). An extra fact on the organ: the status is not changed by it.
+    """
+    if result is None or result.target_wheel is None:
+        return {}
+    return {"target_wheel": result.target_wheel, "target_wheel_evidence": result.target_wheel_evidence}
+
+
 def root_applies(req: ParsedRequirement, env: Optional[dict[str, str]] = None) -> bool:
     """Whether a manifest line's own environment marker applies to the target."""
     return req.marker is None or marker_applies(req.marker, env if env is not None else TARGET_ENV)
@@ -247,6 +257,7 @@ def build_declared_graph(
                 unknown_reason=reason,
                 evidence=evidence,
                 version_source=VERSION_SOURCE_PINNED if version is not None else None,
+                **_wheel_fields(results.get(name)),
             ),
         )
 
@@ -294,20 +305,32 @@ def detect_conflicts(graph: DeclaredGraph) -> list[Conflict]:
     For every edge A -> B with specifier S where B is pinned to V and V does not
     satisfy S, emit Conflict(A, B, S, V, edge.evidence). Every DependencyEdge between
     a pair is checked, not just the first. An Assumed target (R10.3) is judged at its
-    Assumed version and the record gets `assumed=True`: pip may pick another version.
+    Assumed version. R4.3: the record gets `assumed=True` when either side is at an
+    Assumed version, and `assumed_side` names it ("required", "requirer" or "both"):
+    an Assumed requirer means S was read from a release pip may not pick (unpinned
+    flask at 3.1 declares Werkzeug>=3.1 against werkzeug==0.14.1, but an older flask
+    accepts 0.14.1), so pip may pick another version and the conflict may vanish.
     Targets without a version (Unknown, unpinned without an Assumed version) yield no
     conflict: nothing can be judged. R4.2 (torn artery rendering) is a frontend
     concern; this function only emits records and does not mutate the graph.
     """
     conflicts: list[Conflict] = []
-    for _, target, data in graph.graph.edges(data=True):
+    for source, target, data in graph.graph.edges(data=True):
         node = graph.node(target)
         if node.pinned and node.pinned_version is not None:
-            version, assumed = node.pinned_version, False
+            version, required_assumed = node.pinned_version, False
         elif node.is_assumed and node.assumed_version is not None:
-            version, assumed = node.assumed_version, True
+            version, required_assumed = node.assumed_version, True
         else:
             continue
+        requirer = graph.node(source)
+        requirer_assumed = requirer.is_assumed
+        side = (
+            "both" if required_assumed and requirer_assumed
+            else "required" if required_assumed
+            else "requirer" if requirer_assumed
+            else None
+        )
         for edge in data["edges"]:
             try:
                 spec = SpecifierSet(edge.specifier)
@@ -324,7 +347,9 @@ def detect_conflicts(graph: DeclaredGraph) -> list[Conflict]:
                         specifier=edge.specifier,
                         pinned_version=version,
                         evidence=edge.evidence,
-                        assumed=assumed,
+                        assumed=side is not None,
+                        assumed_side=side,
+                        requirer_version=requirer.version,
                     )
                 )
     return conflicts
@@ -656,7 +681,7 @@ async def expand_declared_graph(
                     pinned_version=_pinned_version(req), is_root=True,
                     status=NodeStatus.UNKNOWN if result.is_unknown else NodeStatus.HEALTHY,
                     unknown_reason=result.unknown_reason, evidence=result.evidence,
-                    version_source=VERSION_SOURCE_PINNED,
+                    version_source=VERSION_SOURCE_PINNED, **_wheel_fields(result),
                 )
             else:
                 outcome = root_outcomes[name]

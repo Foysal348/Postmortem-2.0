@@ -67,11 +67,15 @@
   }, []).join(" ");
   var AFTER_REMOVED_CLASS = VL.after.removed.classes[0];
   var HEALED_CLASS = VL.after.healed.classes[0];
+  // R7.8: organs showing their after state, and organs the surgery left alone. Their
+  // breathing period describes the uploaded status, so they hold still.
+  var AFTER_STILL = ["changed", "closed", "calm"].map(function (k) { return VL.after[k].classes[0]; });
   // Organs and vessels the what-if view has cut out or dimmed, and the after-state
-  // overlay has ghosted or healed: no motion at all.
+  // overlay has ghosted, healed, re-labelled or faded: no motion at all.
   function stilled(el) {
     return el.hasClass(REMOVED_CLASS) || el.hasClass(DIMMED_CLASS) ||
-      el.hasClass(AFTER_REMOVED_CLASS) || el.hasClass(HEALED_CLASS);
+      el.hasClass(AFTER_REMOVED_CLASS) || el.hasClass(HEALED_CLASS) ||
+      AFTER_STILL.some(function (c) { return el.hasClass(c); });
   }
 
   var cy = null;
@@ -80,6 +84,7 @@
   var plan = null;
   var buttons = Object.create(null);
   var notes = Object.create(null);
+  var rows = Object.create(null);   // id -> {glyph, status, text: as uploaded} for the overlay
   var order = [];
   var breathing = null;
   var fogged = null;
@@ -129,7 +134,14 @@
     }
     if (kind === "unknown" && node.unknown_reason) text += " (" + node.unknown_reason + ")";
     if (V.nodeAssumed(node)) text += ". " + assumedText(node);
+    if (V.nodeNoWheel(node)) text += ". " + noWheelText(node);
     return text;
+  }
+
+  // R2.13: "No wheel for the target: pip cannot install numpy 1.21.0 there".
+  function noWheelText(node) {
+    return V.noWheelMarker(VL).label + ": pip cannot install " + node.id +
+      (node.version ? " " + node.version : "") + " there";
   }
 
   // Canvas label. An Assumed version is marked on the first line so it never looks pinned.
@@ -147,10 +159,25 @@
     }
     var first = node.id + (node.version ? " " + node.version : "");
     if (V.nodeAssumed(node)) first += " (assumed)";
+    if (V.nodeNoWheel(node)) first += " " + V.noWheelMarker(VL).glyph + " no wheel";
     return first + "\n" + second;
   }
 
-  function edgeText(edge, nodesById) {
+  // R4.3: the conflict record behind a torn artery, so its label can say which side
+  // is at an assumed version. Null when the payload has none for this edge.
+  function conflictFor(conflicts, edge) {
+    for (var i = 0; i < conflicts.length; i += 1) {
+      var c = conflicts[i];
+      if (c && c.requirer === edge.source && c.required === edge.target && c.specifier === edge.specifier) return c;
+    }
+    return null;
+  }
+
+  function requirerAssumed(conflict) {
+    return Boolean(conflict) && (conflict.assumed_side === "requirer" || conflict.assumed_side === "both");
+  }
+
+  function edgeText(edge, nodesById, conflict) {
     var target = V.own(nodesById, edge.target);
     var spec = edge.specifier ? edge.specifier : "(any version)";
     var text = edge.source + " requires " + edge.target + " " + spec;
@@ -158,14 +185,22 @@
       text += V.nodeAssumed(target)
         ? ", but the assumed version (not pinned) is " + target.version + "; pip may pick another"
         : ", but the manifest pins " + target.version;
+      if (requirerAssumed(conflict)) {
+        text += "; " + edge.source + " is at an assumed version" +
+          (conflict.requirer_version ? " (" + conflict.requirer_version + ", not pinned)" : " (not pinned)") +
+          ": pip may pick another " + edge.source;
+      }
     }
     return text;
   }
 
-  // Second line of a torn artery's label: "pinned 1.24.1" or "assumed 2.0.7".
-  function tornVersion(target) {
+  // Second line of a torn artery's label: "pinned 1.24.1" or "assumed 2.0.7", plus
+  // "(flask assumed)" when the requirement was read from an assumed requirer (R4.3).
+  function tornVersion(target, conflict) {
     if (!target || !target.version) return "";
-    return "\n" + (V.nodeAssumed(target) ? "assumed " : "pinned ") + target.version;
+    var text = "\n" + (V.nodeAssumed(target) ? "assumed " : "pinned ") + target.version;
+    if (requirerAssumed(conflict)) text += " (" + conflict.requirer + " assumed)";
+    return text;
   }
 
   // Accessible name of the canvas, from the payload (P2-04), e.g. "Dependency graph:
@@ -200,17 +235,20 @@
 
   function elementsFor(payload, byId) {
     var vulns = payload.vulnerabilities || {};
+    var conflicts = Array.isArray(payload.conflicts) ? payload.conflicts : [];
     var els = [];
     Object.keys(byId).forEach(function (id) {
       var n = byId[id];
       var kind = V.nodeKind(n, vulns);
       var label = nodeLabel(n, vulns);
+      var classes = V.nodeClasses(VL, n, vulns).join(" ");
       els.push({
         group: "nodes",
         data: {
           id: id,
           label: label,
           base: label,   // the label as uploaded; the after-state overlay adds to it
+          baseClasses: classes,   // status classes as uploaded; the overlay may swap them (R7.8)
           version: n.version || null,
           labelMax: 600,
           breath: V.nodeBreathMs(VL, n, vulns) || 0,
@@ -219,14 +257,15 @@
           fog: kind === "unknown" && V.nodeMarker(n, vulns) === null,
           phase: phaseOf(id)
         },
-        classes: V.nodeClasses(VL, n, vulns).join(" ")
+        classes: classes
       });
     });
     (Array.isArray(payload.edges) ? payload.edges : []).forEach(function (e, i) {
       if (!e || !V.own(byId, e.source) || !V.own(byId, e.target)) return;
       var kind = V.edgeKind(e, byId);
       var target = V.own(byId, e.target);
-      var label = kind === "conflict" ? "torn: needs " + (e.specifier || "?") + tornVersion(target) : "";
+      var conflict = kind === "conflict" ? conflictFor(conflicts, e) : null;
+      var label = kind === "conflict" ? "torn: needs " + (e.specifier || "?") + tornVersion(target, conflict) : "";
       els.push({
         group: "edges",
         data: {
@@ -240,7 +279,7 @@
           base: label,
           lmx: 0,
           lmy: 0,
-          text: edgeText(e, byId)
+          text: edgeText(e, byId, conflict)
         },
         classes: V.edgeClasses(VL, e, byId).join(" ")
       });
@@ -319,6 +358,9 @@
       { selector: ".node-conflict.has-findings", style: { "underlay-color": c.blood } },
       // Assumed version (R10.2): dashed border on any kind; the kind keeps its colours.
       { selector: ".assumed", style: { "border-style": "dashed" } },
+      // No wheel for the target (R2.13): dashed red outline on any kind (only pinned
+      // organs get it, so it never meets .assumed); the label carries the \u2298 glyph.
+      { selector: ".no-wheel", style: { "border-style": "dashed", "border-color": c.blood } },
       { selector: "node[?urgent]", style: {
         "border-width": 7, "underlay-opacity": 0.5, "underlay-padding": 24, "z-index": 5
       } },
@@ -375,6 +417,34 @@
       { selector: "node" + sel("after", "changed"), style: {
         "border-color": c.calm, "border-width": 7, "border-style": "solid", "border-opacity": 1,
         color: c.calm, "underlay-color": c.calm, "underlay-opacity": 0.25, "underlay-padding": 14
+      } },
+      // R7.8: an organ showing its after state has lost its uploaded status classes, so
+      // its fill and halo come only from these rules: no red unless its conflict is
+      // still open, an infection halo only when OSV lists findings for the version pip
+      // picked, fog when that lookup is Unknown. The cyan outline stays.
+      { selector: "node" + sel("after", "closed"), style: {
+        "border-color": c.calm, "border-width": 6, "border-style": "solid", "border-opacity": 1,
+        color: c.calm, "underlay-opacity": 0, "underlay-padding": 0
+      } },
+      { selector: "node" + sel("after", "clean"), style: {
+        shape: "ellipse", "background-color": "#1d2a2d", "underlay-opacity": 0, "underlay-padding": 0
+      } },
+      { selector: "node" + sel("after", "findings"), style: {
+        shape: "hexagon", "background-color": "#23361b",
+        "underlay-color": c.ichor, "underlay-opacity": 0.35, "underlay-padding": 16
+      } },
+      { selector: "node" + sel("after", "osv-unknown"), style: {
+        shape: "round-rectangle", "background-color": c.fog, "background-opacity": 0.18,
+        "underlay-color": c.fog, "underlay-opacity": 0.22, "underlay-padding": 20
+      } },
+      { selector: "node" + sel("after", "open"), style: {
+        shape: "diamond", "background-color": "#3e1016",
+        "underlay-color": c.blood, "underlay-opacity": 0.3, "underlay-padding": 16
+      } },
+      // Same version as uploaded: the status stays, the organ fades back. Labels keep
+      // full opacity, so their contrast is unchanged.
+      { selector: "node" + sel("after", "calm"), style: {
+        "background-opacity": 0.45, "border-opacity": 0.45, "underlay-opacity": 0.08
       } },
       { selector: "node" + sel("after", "removed"), style: {
         "border-style": "dashed", "border-color": c.boneDim, "border-opacity": 0.8,
@@ -470,6 +540,7 @@
     list.replaceChildren();
     buttons = Object.create(null);
     notes = Object.create(null);
+    rows = Object.create(null);
     order = Object.keys(byId).sort(function (a, b) {
       var ka = KIND_ORDER.indexOf(V.nodeKind(byId[a], vulns));
       var kb = KIND_ORDER.indexOf(V.nodeKind(byId[b], vulns));
@@ -518,6 +589,7 @@
       list.append(item);
       buttons[id] = button;
       notes[id] = note;
+      rows[id] = { glyph: glyph, status: status, text: status.textContent, glyphText: glyph.textContent };
     });
     $("organ-count").textContent = "(" + order.length + ")";
   }
@@ -705,27 +777,38 @@
   // would not install are ghosted, and torn arteries between two installed packages
   // are drawn healed. Which element gets what comes from visual.js (afterNodeKind,
   // afterEdgeKind) on the server's resolution.resolved only. A labelled banner says it
-  // is a simulation. Statuses and findings on the slab still describe the upload.
+  // is a simulation.
+  // R7.8: an organ whose version changed, or whose conflict the pass closed, shows its
+  // after state instead of the uploaded status, on the canvas and in the organ list
+  // (visual.js afterStatusLines, afterOverlayClasses, from osv_after of the same
+  // response): "Conflict closed (simulation)" and the known OSV findings for the
+  // version pip picked. Organs pip kept at the same version keep their status, faded.
+  // The evidence drawer still describes the uploaded patient.
 
-  function afterNote(kind, node, version) {
+  function afterNote(kind, node, version, lines) {
     if (kind === "changed") return "After the surgery (simulation): " + (node.version || "unpinned") + " \u2192 " + version;
     if (kind === "removed") return "After the surgery (simulation): not installed";
+    if (lines !== null) return "After the surgery (simulation): same version";
     return "";
   }
 
-  function afterLabel(base, kind, version) {
-    var lines = String(base || "").split("\n");
-    if (kind === "changed") lines[0] += " \u2192 " + version;
-    else if (kind === "removed") lines[0] += " \u2192 not installed";
-    return lines.join("\n");
+  // First line: name, uploaded version and "-> version pip picked". The status lines
+  // are replaced by `lines` when the organ shows its after state, else kept.
+  function afterLabel(base, kind, version, lines) {
+    var old = String(base || "").split("\n");
+    var first = old[0];
+    if (kind === "changed") first += " \u2192 " + version;
+    else if (kind === "removed") first += " \u2192 not installed";
+    return [first].concat(lines !== null ? lines : old.slice(1)).join("\n");
   }
 
   function afterSummary(title, counts) {
     var parts = [plural(counts.changed, "organ changes version", "organs change version")];
     if (counts.healed) parts.push(plural(counts.healed, "torn artery closed", "torn arteries closed"));
     if (counts.removed) parts.push(plural(counts.removed, "organ not installed", "organs not installed"));
-    return title + ": " + parts.join(", ") + ". The cyan outline and \u2192 show the versions pip picked; " +
-      "status lines and findings still describe the uploaded patient.";
+    return title + ": " + parts.join(", ") + ". Pale cyan marks the after state: \u2192 the version pip " +
+      "picked, with its known OSV findings, and conflicts the pass closed. Faded organs keep their " +
+      "version and status. The evidence drawer still shows the uploaded patient.";
   }
 
   function clearAfterMarks() {
@@ -733,11 +816,19 @@
       cy.batch(function () {
         cy.elements().removeClass(AFTER_CLASSES);
         cy.elements().forEach(function (e) { e.data("label", e.data("base")); });
+        // Status classes an after state replaced come back exactly as uploaded.
+        cy.nodes().forEach(function (n) { n.addClass(n.data("baseClasses")); });
       });
     }
     Object.keys(buttons).forEach(function (id) {
-      if (buttons[id].getAttribute("data-after") === null) return;
-      buttons[id].removeAttribute("data-after");
+      var b = buttons[id];
+      if (rows[id]) {
+        rows[id].status.textContent = rows[id].text;
+        rows[id].glyph.textContent = rows[id].glyphText;
+      }
+      ["data-after-osv", "data-after-conflict"].forEach(function (a) { b.removeAttribute(a); });
+      if (b.getAttribute("data-after") === null) return;
+      b.removeAttribute("data-after");
       notes[id].textContent = "";
       notes[id].hidden = true;
     });
@@ -778,14 +869,19 @@
     });
     $("after-text").textContent = afterSummary(title, counts);
     $("after-banner").hidden = false;
+    var edges = Array.isArray(current.payload.edges) ? current.payload.edges : [];
+    var lines = Object.create(null);
+    ids.forEach(function (id) { lines[id] = V.afterStatusLines(VL, byId[id], edges, response); });
     if (cy) {
       cy.batch(function () {
         cy.nodes().forEach(function (n) {
           var node = byId[n.id()];
           var version = V.afterVersion(n.id(), response);
-          var nodeClasses = V.afterNodeClasses(VL, node, response);
+          var nodeClasses = V.afterOverlayClasses(VL, node, edges, response);
+          // R7.8: the uploaded status classes go while the after state is shown.
+          if (lines[n.id()] !== null) n.removeClass(n.data("baseClasses"));
           if (nodeClasses.length) n.addClass(nodeClasses.join(" "));
-          n.data("label", afterLabel(n.data("base"), kinds[n.id()], version));
+          n.data("label", afterLabel(n.data("base"), kinds[n.id()], version, lines[n.id()]));
         });
         cy.edges().forEach(function (e) {
           var edge = { source: e.data("source"), target: e.data("target"), conflict: e.data("conflict") };
@@ -800,9 +896,19 @@
       });
     }
     ids.forEach(function (id) {
-      if (!buttons[id] || kinds[id] === "unchanged") return;
+      if (!buttons[id]) return;
+      if (lines[id] !== null && rows[id]) {
+        // The organ list says the same as the canvas label (R7.8).
+        var osvKind = V.afterOsvKind(V.afterOsvEntry(id, response));
+        var conflict = V.afterConflictState(byId[id], edges, response);
+        rows[id].status.textContent = lines[id].join(". ");
+        rows[id].glyph.textContent = VL.after[conflict === "open" ? "open" : osvKind].glyph;
+        buttons[id].setAttribute("data-after-osv", osvKind);
+        if (conflict !== null) buttons[id].setAttribute("data-after-conflict", conflict);
+      }
+      if (kinds[id] === "unchanged" && lines[id] === null) return;
       buttons[id].setAttribute("data-after", kinds[id]);
-      notes[id].textContent = afterNote(kinds[id], byId[id], V.afterVersion(id, response));
+      notes[id].textContent = afterNote(kinds[id], byId[id], V.afterVersion(id, response), lines[id]);
       notes[id].hidden = false;
     });
     relayout();
@@ -824,6 +930,7 @@
     $("organ-count").textContent = "";
     buttons = Object.create(null);
     notes = Object.create(null);
+    rows = Object.create(null);
     order = [];
   }
 

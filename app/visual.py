@@ -17,7 +17,9 @@ Sections:
 - markers: extra classes. A conflict or unknown node that also has OSV findings gets
            the "has-findings" infection ring, so neither fact is lost. Any node whose
            version_source is "assumed-latest" also gets "assumed" (dashed border,
-           R10.2), whatever its kind; see node_assumed().
+           R10.2), whatever its kind; see node_assumed(). A pinned node whose
+           target_wheel is False gets "no-wheel" (R2.13), whatever its kind; see
+           node_no_wheel().
 - edges:   "conflict" (the edge's conflict flag), else "unknown" (target node is
            Unknown), else "normal".
 - ecg:     heart monitor states for the whole patient, see ecg_state(). "survives" is
@@ -35,6 +37,11 @@ Sections:
            success means every installed package's requirements are met by the
            installed set for the target, so that conflict is closed; no specifier is
            re-evaluated here. A failed or inconclusive surgery gives no overlay.
+           R7.8: a changed organ, or one whose conflict that pass closed, shows its
+           after state instead of the uploaded status (after_status_lines,
+           after_overlay_classes): "closed" or "open" for its conflict, and
+           "findings", "clean" or "osv-unknown" from osv_after for the version pip
+           picked. Organs pip kept at the same version are "calm" (status kept).
 
 nodes[*].breath_ms is the organ's breathing period on the graph: a shorter period
 means a more urgent status. 0 means no breath: Unknown organs drift in fog instead.
@@ -51,7 +58,7 @@ Motion is never the only carrier: severity_text gives the worst known severity
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 SEVERITY_UNKNOWN = "severity unknown"
 
@@ -86,7 +93,8 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "breath_by_severity": {"CRITICAL": 1300, "HIGH": 1800, "MODERATE": 3200, "MEDIUM": 3200, "LOW": 4400},
             "glyph": "\u2623",
             "legend": (
-                "Green infection glow: at least one known OSV finding for this exact "
+                "Green infection glow on a hexagon (green means infected here, never "
+                "healthy): at least one known OSV finding for this exact "
                 "version, and the label names the worst known severity. Critical and "
                 "high glow brighter and breathe faster. A known OSV finding is not proof "
                 "of exploitability."
@@ -152,14 +160,25 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
                 "assumption, not pip's resolution."
             ),
         },
+        "no-wheel": {
+            "classes": ["no-wheel"],
+            "label": "No wheel for the target",
+            "glyph": "\u2298",
+            "legend": (
+                "\u2298 in the label and a dashed red outline: PyPI's file list for this pinned "
+                "version has no wheel for CPython 3.12 manylinux2014_x86_64, so pip cannot "
+                "install that version there. The status is unchanged; a release with no "
+                "wheel at all is Unknown instead."
+            ),
+        },
     },
     "edges": {
         "normal": {
             "classes": ["edge-normal"],
             "label": "Vessel",
             "legend": (
-                "Declared requirement whose marker applies to the analysis target: "
-                "CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)."
+                "Declared requirement whose marker applies to the analysis target "
+                "named at the top of the page."
             ),
         },
         "conflict": {
@@ -224,9 +243,67 @@ VISUAL_LANGUAGE: dict[str, dict[str, dict[str, Any]]] = {
             "label": "New version (simulation)",
             "legend": (
                 "Pale cyan outline and \u2192 version: the version pip picked in the last "
-                "Operate that passed. Constraints satisfied - runtime not tested; your "
-                "manifest is unchanged, and the status line still describes the "
-                "uploaded patient."
+                "Operate that passed, and its status line names the known OSV findings "
+                "for that version. Constraints satisfied - runtime not tested; your "
+                "manifest is unchanged."
+            ),
+        },
+        "closed": {
+            "classes": ["after-closed"],
+            "label": "Conflict closed (simulation)",
+            "legend": (
+                "Pale cyan instead of red: every torn artery of this organ joins two "
+                "packages pip installed together, so the resolver satisfied it. A "
+                "constraint pass, not proof the app runs."
+            ),
+        },
+        "open": {
+            "classes": ["after-open"],
+            "label": "Conflict not closed (simulation)",
+            "glyph": "\u2716",
+            "legend": (
+                "Stays red: a torn artery of this organ does not join two installed "
+                "packages, so pip's pass is no evidence that it is closed."
+            ),
+        },
+        "findings": {
+            "classes": ["after-findings"],
+            "label": "Known OSV findings after the surgery (simulation)",
+            "glyph": "\u2623",
+            "text": "known OSV finding",
+            "text_many": "known OSV findings",
+            "legend": (
+                "Green halo inside the cyan outline: OSV lists findings for the version "
+                "pip picked; the label gives the count after alias dedup and the worst "
+                "known severity. Not proof of exploitability."
+            ),
+        },
+        "clean": {
+            "classes": ["after-clean"],
+            "label": "No known OSV record after the surgery (simulation)",
+            "glyph": "\u25cb",
+            "text": "No known OSV record (does not mean safe)",
+            "legend": (
+                "No halo: OSV lists no record for the version pip picked. Not a "
+                "guarantee: no OSV record does not mean safe."
+            ),
+        },
+        "osv-unknown": {
+            "classes": ["after-osv-unknown"],
+            "label": "OSV status unknown after the surgery (simulation)",
+            "glyph": "?",
+            "text": "OSV status unknown",
+            "legend": (
+                "Fog inside the cyan outline: the OSV lookup for the version pip picked "
+                "gave no answer. Unknown, never healthy."
+            ),
+        },
+        "calm": {
+            "classes": ["after-calm"],
+            "label": "Not changed by the surgery (simulation)",
+            "legend": (
+                "Faded and still: pip kept the same version, so the status line is the "
+                "uploaded one and still applies."
             ),
         },
         "removed": {
@@ -364,12 +441,22 @@ def node_assumed(node: Mapping[str, Any]) -> bool:
     return node.get("version_source") == ASSUMED_SOURCE
 
 
+def node_no_wheel(node: Mapping[str, Any]) -> bool:
+    """
+    R2.13: True when the node's `target_wheel` is exactly False (PyPI lists files for
+    the pinned version, none of them a wheel for the target). None or a missing field
+    means not known and gives no marker; neither does any other value.
+    """
+    return node.get("target_wheel") is False
+
+
 def node_classes(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> list[str]:
     """
     CSS classes for one node of GET /api/patients/{id}: the kind's classes, then the
-    findings marker (node_marker), then the "assumed" marker (node_assumed).
+    findings marker (node_marker), then the "assumed" marker (node_assumed), then the
+    "no-wheel" marker (node_no_wheel).
     """
     markers = VISUAL_LANGUAGE["markers"]
     classes = list(VISUAL_LANGUAGE["nodes"][node_kind(node, vulnerabilities)]["classes"])
@@ -378,6 +465,8 @@ def node_classes(
         classes += markers[marker]["classes"]
     if node_assumed(node):
         classes += markers["assumed"]["classes"]
+    if node_no_wheel(node):
+        classes += markers["no-wheel"]["classes"]
     return classes
 
 
@@ -386,15 +475,20 @@ SEVERITY_ORDER = ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW")
 URGENT_SEVERITIES = ("CRITICAL", "HIGH")
 
 
+def worst_severity_label(labels: Iterable[Optional[str]]) -> Optional[str]:
+    """The worst known label among finding severity labels (SEVERITY_ORDER), or None."""
+    present = set(labels)
+    for label in SEVERITY_ORDER:
+        if label in present:
+            return label
+    return None
+
+
 def worst_severity(
     node: Mapping[str, Any], vulnerabilities: Optional[Mapping[str, Any]] = None
 ) -> Optional[str]:
     """The worst known severity label among the node's findings, or None."""
-    labels = set(_severity_labels(node, vulnerabilities))
-    for label in SEVERITY_ORDER:
-        if label in labels:
-            return label
-    return None
+    return worst_severity_label(_severity_labels(node, vulnerabilities))
 
 
 def severity_text(
@@ -621,3 +715,127 @@ def after_edge_classes(
     kind = after_edge_kind(edge, response)
     entry = VISUAL_LANGUAGE["after"].get(kind) if kind is not None else None
     return list(entry["classes"]) if entry else []
+
+
+# --- after-surgery state of an organ (R7.8) ------------------------------------------
+# While the overlay is on, an organ whose version pip changed, or whose conflict pip's
+# pass closed, shows its after state instead of the uploaded status: "Conflict closed"
+# and the known OSV findings for the version pip picked (osv_after in the same
+# response). An organ pip kept at the same version keeps its uploaded status, faded
+# ("calm"), unless it is still in a conflict the pass does not show closed ("open").
+
+
+def after_conflict_state(
+    node: Mapping[str, Any], edges: Optional[list], response: Optional[Mapping[str, Any]]
+) -> Optional[str]:
+    """
+    "closed" when the organ is a conflict, pip installs it, and every torn artery
+    touching it is healed (after_edge_kind); "open" when it is an installed conflict
+    organ and any of them is not (or none is known); None otherwise.
+    """
+    if node_kind(node) != "conflict" or after_version(node.get("id"), response) is None:
+        return None
+    node_id = node.get("id")
+    torn = [
+        e for e in edges or []
+        if isinstance(e, Mapping) and e.get("conflict") is True
+        and node_id in (e.get("source"), e.get("target"))
+    ]
+    if torn and all(after_edge_kind(e, response) == "healed" for e in torn):
+        return "closed"
+    return "open"
+
+
+def after_osv_entry(node_id: Any, response: Optional[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """osv_after[node_id] of the response, or None."""
+    if not isinstance(response, Mapping) or not isinstance(node_id, str):
+        return None
+    osv_after = response.get("osv_after")
+    entry = osv_after.get(node_id) if isinstance(osv_after, Mapping) else None
+    return entry if isinstance(entry, Mapping) else None
+
+
+def _after_count(entry: Optional[Mapping[str, Any]]) -> Optional[int]:
+    if entry is None or entry.get("is_unknown") is True:
+        return None
+    count = entry.get("dedup_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return None
+    return count
+
+
+def after_osv_kind(entry: Optional[Mapping[str, Any]]) -> str:
+    """Table key for an osv_after entry: "findings", "clean" or "osv-unknown"."""
+    count = _after_count(entry)
+    if count is None:
+        return "osv-unknown"
+    return "findings" if count > 0 else "clean"
+
+
+def after_osv_text(entry: Optional[Mapping[str, Any]]) -> str:
+    """
+    The after-state OSV line: "\u2623 2 known OSV findings: HIGH" (worst_severity from
+    the server; "severity unknown" when it says none is known; no suffix when the
+    field is absent), "\u25cb No known OSV record (does not mean safe)", or
+    "? OSV status unknown".
+    """
+    after = VISUAL_LANGUAGE["after"]
+    kind = after_osv_kind(entry)
+    entry_ = after[kind]
+    if kind != "findings":
+        return entry_["glyph"] + " " + entry_["text"]
+    count = _after_count(entry)
+    text = f"{entry_['glyph']} {count} {entry_['text'] if count == 1 else entry_['text_many']}"
+    worst = entry.get("worst_severity")
+    if worst in SEVERITY_ORDER:
+        text += ": " + worst
+    elif "worst_severity" in entry and worst is None:
+        text += ": " + SEVERITY_UNKNOWN
+    return text
+
+
+def after_status_lines(
+    node: Mapping[str, Any], edges: Optional[list], response: Optional[Mapping[str, Any]]
+) -> Optional[list[str]]:
+    """
+    The label lines that replace the uploaded status while the overlay is on, or None
+    when the uploaded status stays (no overlay, not installed, or same version with no
+    closed conflict).
+    """
+    kind = after_node_kind(node, response)
+    if kind not in ("changed", "unchanged"):
+        return None
+    conflict = after_conflict_state(node, edges, response)
+    if kind == "unchanged" and conflict != "closed":
+        return None
+    after = VISUAL_LANGUAGE["after"]
+    lines = []
+    if conflict == "closed":
+        lines.append(after["closed"]["label"])
+    elif conflict == "open":
+        lines.append(after["open"]["glyph"] + " " + after["open"]["label"])
+    lines.append(after_osv_text(after_osv_entry(node.get("id"), response)))
+    return lines
+
+
+def after_overlay_classes(
+    node: Mapping[str, Any], edges: Optional[list], response: Optional[Mapping[str, Any]]
+) -> list[str]:
+    """
+    Every after-state class for one organ while the overlay is on. An organ with
+    after_status_lines replaces its status classes with these; the rest keep theirs.
+    """
+    after = VISUAL_LANGUAGE["after"]
+    kind = after_node_kind(node, response)
+    if kind is None:
+        return []
+    if kind == "removed":
+        return list(after["removed"]["classes"])
+    conflict = after_conflict_state(node, edges, response)
+    if after_status_lines(node, edges, response) is None:
+        return [] if conflict == "open" else list(after["calm"]["classes"])
+    classes = list(after["changed"]["classes"]) if kind == "changed" else []
+    if conflict is not None:
+        classes += after[conflict]["classes"]
+    classes += after[after_osv_kind(after_osv_entry(node.get("id"), response))]["classes"]
+    return classes

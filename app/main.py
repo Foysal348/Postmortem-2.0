@@ -65,6 +65,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import os
 import time
 import uuid
@@ -82,7 +83,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from packaging.utils import canonicalize_name
 from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
 from starlette.datastructures import MutableHeaders, UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.cache import Cache, get_cache
 from app.graph import (
@@ -115,7 +118,7 @@ from app.surgery.suggest import suggest_cure
 from app.surgery.versions import VersionsUnavailable, fetch_versions
 from app.surgery.worker import FAIL_LABEL, OK_LABEL, TARGET_LABEL, run_resolver
 from app.validate import validate_manifest
-from app.visual import VISUAL_LANGUAGE
+from app.visual import VISUAL_LANGUAGE, worst_severity_label
 
 # --- limits and constants ---------------------------------------------------
 
@@ -496,6 +499,13 @@ def graph_json(patient: Patient) -> dict[str, Any]:
                 "version_evidence": (
                     node.version_evidence.model_dump(mode="json") if node.version_evidence else None
                 ),
+                # R2.13: False = the pinned version has no wheel for the target; None = not known.
+                "target_wheel": node.target_wheel,
+                # Evidence only where it backs a shown claim (the missing wheel).
+                "target_wheel_evidence": (
+                    node.target_wheel_evidence.model_dump(mode="json")
+                    if node.target_wheel is False and node.target_wheel_evidence else None
+                ),
                 "metadata": analysis.metadata_status.get(
                     node.id, {"status": "unknown", "reason": None}
                 ),
@@ -616,7 +626,10 @@ async def _manifest_text(request: Request) -> str:
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if content_type == "multipart/form-data":
         body = await _read_capped_body(request, MAX_MULTIPART_BODY_BYTES)
-        form = await _replay_request(request, body).form(max_files=1, max_fields=10)
+        try:
+            form = await _replay_request(request, body).form(max_files=1, max_fields=10)
+        except StarletteHTTPException as exc:  # R11.8: Starlette's 400 for a malformed body
+            raise _UploadError(400, "bad_request", f"Malformed multipart body: {exc.detail}")
         try:
             upload = form.get("file")
             if not isinstance(upload, UploadFile):
@@ -628,7 +641,7 @@ async def _manifest_text(request: Request) -> str:
         body = await _read_capped_body(request, MAX_JSON_BODY_BYTES)
         try:
             payload = json.loads(_decode(body))
-        except ValueError:
+        except (ValueError, RecursionError):  # R11.8: too deeply nested is RecursionError
             raise _UploadError(400, "bad_request", "Body is not valid JSON")
         if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
             raise _UploadError(400, "bad_request", 'JSON body must be {"text": "<requirements>"}')
@@ -800,10 +813,22 @@ async def get_patient(patient_id: str, request: Request) -> dict[str, Any]:
     return graph_json(patient)
 
 
+MAX_FORCE_REMOVE_BODY_BYTES = 1024  # {"package": "<name>"}: a name is at most 200 characters
+
+
 @router.post("/api/patients/{patient_id}/force-remove")
-async def force_remove_route(
-    patient_id: str, body: ForceRemoveRequest, request: Request
-) -> dict[str, Any]:
+async def force_remove_route(patient_id: str, request: Request) -> dict[str, Any]:
+    # The body is read with a cap and validated here, not by FastAPI, which would read
+    # a body of any size before validating it.
+    try:
+        raw = await _read_capped_body(request, MAX_FORCE_REMOVE_BODY_BYTES)
+    except _UploadError as exc:  # 413 over the cap, 400 for a bad Content-Length
+        detail = f"The body is over {MAX_FORCE_REMOVE_BODY_BYTES} bytes" if exc.status == 413 else exc.message
+        raise HTTPException(status_code=exc.status, detail=detail)
+    try:
+        body = ForceRemoveRequest.model_validate_json(raw)
+    except (PydanticValidationError, RecursionError):
+        raise HTTPException(status_code=422, detail='The body must be JSON: {"package": "<name>"}')
     patient = _get_patient(request.app, patient_id)
     analysis = await _ensure_analysis(request.app, patient)
     try:
@@ -876,11 +901,20 @@ def _verdict(resolution: ResolutionResult) -> tuple[str, str]:
 
 
 def _osv_counts(pv: Optional[PackageVulns], version: Optional[str]) -> dict[str, Any]:
+    """
+    OSV counts for one package of a surgery. worst_severity is the worst known severity
+    label among its findings, chosen like app/visual.worst_severity (None when there
+    are no findings, none gives a known severity, or the status is Unknown), so the
+    after-surgery overlay names it without guessing (R7.8).
+    """
     if pv is None:
         return {"version": version, "raw_count": None, "dedup_count": None, "is_unknown": True,
-                "unknown_reason": OSV_NOT_QUERIED_REASON, "label": f"Vulnerability status unknown: {OSV_NOT_QUERIED_REASON}"}
+                "unknown_reason": OSV_NOT_QUERIED_REASON, "label": f"Vulnerability status unknown: {OSV_NOT_QUERIED_REASON}",
+                "worst_severity": None}
+    worst = None if pv.is_unknown else worst_severity_label(f.severity_label for f in pv.findings)
     return {"version": pv.version, "raw_count": pv.raw_count, "dedup_count": pv.dedup_count,
-            "is_unknown": pv.is_unknown, "unknown_reason": pv.unknown_reason, "label": pv.label}
+            "is_unknown": pv.is_unknown, "unknown_reason": pv.unknown_reason, "label": pv.label,
+            "worst_severity": worst}
 
 
 def _parse_operations(body: Any) -> list[Operation]:
@@ -922,7 +956,7 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=413, detail=f"The operation list is over {MAX_OPERATIONS_BODY_BYTES} bytes")
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # R11.8: too deeply nested is RecursionError
         raise HTTPException(status_code=422, detail="The body must be JSON")
     operations = _parse_operations(body)
     started = time.perf_counter()
@@ -1008,6 +1042,22 @@ async def operations_route(patient_id: str, request: Request) -> dict[str, Any]:
 # --- P1: the operating theatre helpers (versions, suggest a cure, demo plans) ----------
 
 VERSIONS_CONCURRENCY = 10
+# R11.7, per client address. The drawer asks /versions once per organ it opens (the
+# demo patient has about a dozen organs), so 30 leaves room for clicking through all of
+# them. A cold /suggest fans out up to about 200 Simple API fetches, so it gets 10.
+VERSIONS_PER_MINUTE = 30
+SUGGEST_PER_MINUTE = 10
+
+
+def _check_address_limit(request: Request, limiter: RateLimiter, what: str) -> None:
+    """429 + Retry-After once this client address has made `limiter.limit` calls this minute."""
+    wait = limiter.retry_after(client_address(request))
+    if wait is not None:
+        raise _too_many(
+            f"Easy, doctor: {limiter.limit} {what} from your address in the last minute and the "
+            f"archive needs to rest. Wait {int(wait + 0.999)} s, then try again.",
+            wait,
+        )
 
 
 @router.get("/api/patients/{patient_id}/versions/{package}")
@@ -1015,6 +1065,7 @@ async def versions_route(patient_id: str, package: str, request: Request) -> dic
     """Release versions of an organ in this patient, newest first, marked by whether each
     has a wheel for the target (for the drawer's "Set pin" list)."""
     patient = _get_patient(request.app, patient_id)
+    _check_address_limit(request, request.app.state.versions_limiter, "version lists")
     analysis = await _ensure_analysis(request.app, patient)
     name = canonicalize_name(package)
     if name not in analysis.graph.graph:
@@ -1030,6 +1081,7 @@ async def versions_route(patient_id: str, package: str, request: Request) -> dic
 async def suggest_route(patient_id: str, request: Request) -> dict[str, Any]:
     """Suggested operations ("Suggest a cure"); see app/surgery/suggest.py for the rules."""
     patient = _get_patient(request.app, patient_id)
+    _check_address_limit(request, request.app.state.suggest_limiter, "cure suggestions")
     analysis = await _ensure_analysis(request.app, patient)
     wanted = list(dict.fromkeys(
         [c.required for c in analysis.conflicts]
@@ -1125,10 +1177,19 @@ SECURITY_HEADERS = {
 }
 
 
+INTERNAL_ERROR = "Internal error: the autopsy table slipped. Nothing was changed; try again."
+_log = logging.getLogger("postmortem")
+
+
 class SecurityHeadersMiddleware:
     """Pure ASGI middleware: adds SECURITY_HEADERS to every HTTP response (R11.5),
-    including static files, 404s and 429s, without buffering the body. (An unhandled
-    exception's plain 500 is produced by Starlette's outermost ServerErrorMiddleware.)"""
+    including static files, 404s and 429s, without buffering the body.
+
+    R11.8: it also answers an unhandled exception itself, with a JSON 500 that carries
+    the headers and no traceback. Starlette's own 500 comes from ServerErrorMiddleware,
+    which sits outside every user middleware, so it would skip the headers. The
+    traceback goes to the server log only. An exception after the response started
+    cannot be answered any more and is re-raised."""
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -1137,16 +1198,26 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        started = False
 
         async def send_with_headers(message: dict) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     if name not in headers:
                         headers[name] = value
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            if started:
+                raise
+            _log.exception("Unhandled error on %s %s", scope.get("method"), scope.get("path"))
+            response = JSONResponse(status_code=500, content={"detail": INTERNAL_ERROR})
+            await response(scope, receive, send_with_headers)
 
 
 def create_app(
@@ -1158,12 +1229,14 @@ def create_app(
     uploads_per_minute: int = UPLOADS_PER_MINUTE,
     analysis_concurrency: int = ANALYSIS_CONCURRENCY,
     analysis_wait_seconds: float = ANALYSIS_WAIT_SECONDS,
+    versions_per_minute: int = VERSIONS_PER_MINUTE,
+    suggest_per_minute: int = SUGGEST_PER_MINUTE,
 ) -> FastAPI:
     """
     Build the FastAPI app. Tests pass an in-memory Cache and an httpx client on a
     MockTransport; at runtime both are created here / in the lifespan. A client passed
     in is owned by the caller and is not closed on shutdown. Tests pass a fake
-    `resolver` instead of running pip, and smaller limits (R11.1-R11.3).
+    `resolver` instead of running pip, and smaller limits (R11.1-R11.3, R11.7).
     """
 
     @asynccontextmanager
@@ -1193,6 +1266,8 @@ def create_app(
     app.state.operations_limiter = RateLimiter(operations_per_minute)
     app.state.resolver_limiter = RateLimiter(resolver_runs_per_minute)
     app.state.uploads_limiter = RateLimiter(uploads_per_minute)
+    app.state.versions_limiter = RateLimiter(versions_per_minute)
+    app.state.suggest_limiter = RateLimiter(suggest_per_minute)
     app.state.analysis_gate = asyncio.Semaphore(analysis_concurrency)
     app.state.analysis_wait_seconds = analysis_wait_seconds
     app.add_middleware(SecurityHeadersMiddleware)

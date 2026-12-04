@@ -141,6 +141,10 @@ def main() -> int:
     validation, analysis = asyncio.run(autopsy(text))
     OUT.write_text(report(validation, analysis, time.perf_counter() - started), encoding="utf-8", newline="\n")
     statuses = Counter(n.status.value for n in analysis.graph.nodes())
+    # The PostFileSave hook passes the saved path ("{{filePath}}"); it is only named here.
+    saved = [a for a in sys.argv[1:] if a.strip() and "{{" not in a]
+    if saved:
+        print(f"Triggered by a save of {', '.join(saved)}.")
     print(f"Self-autopsy written to {OUT.relative_to(ROOT)}: {dict(statuses)}, "
           f"{len(analysis.conflicts)} conflict(s), {len(analysis.graph.not_applicable)} line(s) not for the target.")
     return 0

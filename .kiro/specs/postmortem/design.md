@@ -620,7 +620,7 @@ Both routes run the analysis if needed, then call `export_report(graph_json(pati
 
 ## Fog reduction: assumed-latest versions (R10) and UTC timestamps (R2.12)
 
-Added 1 Dec 2026. Before R10 only pinned roots had metadata: every transitive dependency and every unpinned line was Unknown, so a real `requirements.txt` was mostly fog.
+Added 2 Dec 2026. Before R10 only pinned roots had metadata: every transitive dependency and every unpinned line was Unknown, so a real `requirements.txt` was mostly fog.
 
 ### Data source
 
@@ -677,6 +677,16 @@ Added 2 Dec 2026 from four independent reviews (`docs/reviews/round2/priority-li
 - **Downloads (R11.4).** Wheel and `.metadata` URLs must have host `files.pythonhosted.org`; responses are streamed with a byte cap and `METADATA` entries above a size cap are refused, each giving an Unknown reason.
 - **Headers and reports (R11.5, R11.6).** A small middleware adds the headers; the policy allows only `self` plus the Google Fonts hosts the page already uses. Report text breaks bare URLs so no renderer can autolink them.
 - **Not fixable on the free host.** The resolver stays a process, not a sandbox (Render free cannot run nested containers); the README says so, and the Docker image runs it as an unprivileged user.
+## Round-3 review fixes (R2.13, R2.14, R4.3, R7.8, R11.7, R11.8)
+
+Added 3 Dec 2026 from four independent reviews (`docs/reviews/round3/summary.md`).
+
+- **Assumed conflicts (R4.3).** `detect_conflicts` sets `assumed` when either end is an Assumed version; the drawer and report name which side was assumed.
+- **No wheel for a pinned version (R2.13).** From the versioned PyPI JSON `urls[]` file list (already fetched for metadata, so no extra request; tag rules shared with `app/surgery/versions.py`), a pinned organ whose version has no target wheel gets a visible "no wheel for the target: pip cannot install this version there" note; no guess beyond the file list.
+- **One retry (R2.14).** PyPI JSON, Simple API, wheel and OSV requests retry once after a timeout, connection error or HTTP 5xx, with a short pause.
+- **After-surgery state (R7.8).** While the overlay is on, a changed organ's label shows its after state: "closed" for conflicts the resolver satisfied, and the known OSV findings for the version pip picked (from `osv_after`), with the pre-surgery state struck through or moved to the drawer.
+- **Limits (R11.7, R11.8).** Per-address limits on `/suggest` and `/versions`; a semaphore on full wheel downloads; on POSIX, `resource` limits on the pip subprocess (memory and CPU time; documented as not available on Windows); `RecursionError` and other decode errors answer 400/422; an outermost handler gives every 500 the security headers.
+- **UI polish.** The coffin icon sits before the title; the folded legend states what each colour means; the after-surgery banner stacks below 600 px; Compare shows each plan's card as it finishes ("Plan 2 of 3"); timestamps read "2026-12-03 07:15 UTC"; the header counts and the summary use the same definitions.
 ## Data Models
 
 The Pydantic models in `models.py` (above) are the canonical data structures. This section summarizes the field-level requirement traceability and the key relationships.

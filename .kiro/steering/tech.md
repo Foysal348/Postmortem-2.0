@@ -35,12 +35,17 @@
 - Do not store uploaded files beyond the session; no secrets in logs.
 
 ## Public deployment limits (R11)
-Constants live in `app/main.py` and `app/metadata.py`; change them there, not here.
+Constants live in `app/main.py`, `app/metadata.py` and `app/surgery/worker.py`; change them there, not here.
 - Client address (R11.1): the right-most `X-Forwarded-For` entry (the one Render's proxy appended), never a value the client sets.
 - `OPERATIONS_PER_MINUTE = 6` per client address on `/operations` (each may start a pip dry-run).
 - `RESOLVER_RUNS_PER_MINUTE = 20` for the whole app, all addresses together (R11.2).
 - `UPLOADS_PER_MINUTE = 10` per client address on `POST /api/patients` and `/api/patients/sample`; `ANALYSIS_CONCURRENCY = 2` cold analyses at once, waiting up to 15 s for a slot (R11.3).
+- `VERSIONS_PER_MINUTE = 30` per client address on `GET /api/patients/{id}/versions/{pkg}`, `SUGGEST_PER_MINUTE = 10` on `POST /api/patients/{id}/suggest` (R11.7).
 - Every limit answers 429 with `Retry-After`.
 - Downloads (R11.4): `ALLOWED_DOWNLOAD_HOST = "files.pythonhosted.org"` (https, port 443 only); `MAX_WHEEL_BYTES` = 64 MiB per wheel, `MAX_METADATA_FILE_BYTES` = 2 MiB for a PEP 658 `.metadata` file, and the same 2 MiB cap on the `.dist-info/METADATA` zip entry before it is read. Each refusal becomes an Unknown reason.
-- Security headers (R11.5) on every response: `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, no `'unsafe-inline'`, Google Fonts allowed, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+- `WHEEL_DOWNLOAD_CONCURRENCY = 3` full wheel downloads at once for the whole app (R11.7); PEP 658 `.metadata` files (2 MiB cap each) are not gated.
+- One retry (R2.14): PyPI JSON, Simple API, wheel and `.metadata` downloads, OSV batch and detail retry once after a timeout, connection error or HTTP 5xx, after `RETRY_PAUSE_SECONDS = 0.5` (`app/metadata.py`, `retry_once`); never after a 4xx or a cap refusal; failures are not cached.
+- pip child (R11.7, Linux only): `CHILD_MEMORY_LIMIT_BYTES` = 1 GiB (`RLIMIT_AS`) and `CHILD_CPU_LIMIT_SECONDS = 60` (`RLIMIT_CPU`), set with `resource.prlimit` right after start (not `preexec_fn`: unsafe with threads). Windows and macOS: no limit, only the 60 s timeout.
+- Bodies (R11.8): malformed, too deeply nested (`RecursionError`) or broken multipart bodies answer 400 (upload) / 422 (`/operations`).
+- Security headers (R11.5, R11.8) on every response, including an unhandled-error JSON 500 (no traceback): `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, no `'unsafe-inline'`, Google Fonts allowed, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 - Reports (R11.6): never turn a non-https URL into a link.

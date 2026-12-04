@@ -5,8 +5,12 @@ Used by .kiro/hooks/run-related-tests.json (PostFileSave: the Kiro agent saved a
 and .kiro/hooks/spec-task-tests.json (PostTaskExec: a spec task finished).
 
 Where the paths come from:
-- STDIN (hook event JSON): every app/**/*.py or tests/**/*.py path in the event;
-- arguments: the paths given (run by hand);
+- arguments: the paths given; run-related-tests.json passes the saved file as
+  "{{filePath}}" (the documented template variable for file triggers), and by hand
+  you pass them yourself;
+- STDIN (hook event JSON), only when the arguments hold no app/ or tests/ path (none
+  given, or a template the IDE left unfilled) and stdin is not a terminal: every
+  app/**/*.py or tests/**/*.py path in the event;
 - --changed: files changed since the last commit (`git diff --name-only HEAD`) plus
   untracked files under app/ and tests/ (`git ls-files --others --exclude-standard`).
   This is a superset of one task's changes when earlier work is still uncommitted.
@@ -193,7 +197,7 @@ def main(argv: list[str]) -> int:
             sys.stderr.write("git failed; running the whole suite.\n")
             changed = []
         event = changed + [a for a in argv if a != "--changed"]
-    elif not argv and not sys.stdin.isatty():
+    elif not saved_paths(argv) and not sys.stdin.isatty():
         raw = sys.stdin.read()
         try:
             event = json.loads(raw) if raw.strip() else []

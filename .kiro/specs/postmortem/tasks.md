@@ -338,6 +338,23 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     - A PackageNode with an unknown_reason can never be HEALTHY (construction and assignment); recorded timestamps must be timezone-aware UTC; update tests that build naive datetimes
     - _Requirements: R2.11, R2.12, R3.3_
 
+- [x] 19. Round-3 review fixes (docs/reviews/round3/summary.md)
+  - [x] 19.1 Header logo and front-end polish
+    - Coffin icon before the "PostMortem 2.0" title; folded legend states the colours; after-surgery banner stacks on phones
+    - Compare shows each plan as it finishes; readable UTC timestamps; target named once; "Report (JSON)" label; header counts match the summary
+    - _Requirements: R9.1, R9.2, R9.3_
+  - [x] 19.2 Server robustness and limits
+    - Malformed or deeply nested bodies answer 4xx; security headers on every 500; per-address limits on /suggest and /versions; wheel download semaphore; pip resource limits where supported; one retry on transient PyPI and OSV failures
+    - _Requirements: R2.14, R11.7, R11.8_
+  - [x] 19.3 Honest conflicts and wheels
+    - assumed flag from either side of a conflict, named in drawer and report; pinned versions with no target wheel flagged in Diagnose
+    - _Requirements: R2.13, R4.3_
+  - [x] 19.4 After-surgery overlay shows the after state
+    - Changed organs show closed conflicts and the known OSV findings for the version pip picked; pre-surgery status not shown as current
+    - _Requirements: R7.7, R7.8_
+  - [ ] 19.5 Kiro evidence and docs
+    - Hook passes the saved path; KIRO_LOG hashes for the new commits and no "uncommitted" rows; true counts; trailer, task-runner and R10-date wording; freeze note; MCP browsing and favicon story; screenshots retaken
+    - _Requirements: R8.1_
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP; core implementation tasks are never optional
@@ -396,7 +413,11 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     { "id": 39, "tasks": ["18.6"] },
     { "id": 40, "tasks": ["18.8"] },
     { "id": 41, "tasks": ["18.10"] },
-    { "id": 42, "tasks": ["18.11"] }
+    { "id": 42, "tasks": ["18.11"] },
+    { "id": 43, "tasks": ["19.1", "19.2"] },
+    { "id": 44, "tasks": ["19.3"] },
+    { "id": 45, "tasks": ["19.4"] },
+    { "id": 46, "tasks": ["19.5"] }
   ]
 }
 ```

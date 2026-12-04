@@ -1,8 +1,10 @@
 /*
- * Mirror of the rules in app/visual.py: node_kind, node_marker, node_assumed, node_classes,
+ * Mirror of the rules in app/visual.py: node_kind, node_marker, node_assumed, node_no_wheel, node_classes,
  * worst_severity, severity_text, node_breath_ms, node_urgent,
  * edge_kind, edge_classes, ecg_state, the force-remove (surgery) helpers and the
- * after-state overlay helpers (after_version, after_node_kind, after_edge_kind, R7.7).
+ * after-state overlay helpers (after_version, after_node_kind, after_edge_kind, R7.7)
+ * and the after-surgery state of an organ (after_conflict_state, after_osv_kind,
+ * after_osv_text, after_status_lines, after_overlay_classes, R7.8).
  * Rules only. Class names and labels always
  * come from the VISUAL_LANGUAGE table passed in (embedded in the page as
  * #visual-language), never typed here.
@@ -61,11 +63,20 @@
     return Boolean(node) && node.version_source === ASSUMED_SOURCE;
   }
 
+  // R2.13: the pinned version has no wheel for the target (target_wheel exactly false).
+  function nodeNoWheel(node) {
+    return Boolean(node) && node.target_wheel === false;
+  }
+
+  // The no-wheel marker's table entry (label, glyph), so other scripts never spell its key.
+  function noWheelMarker(table) { return table.markers["no-wheel"]; }
+
   function nodeClasses(table, node, vulnerabilities) {
     var classes = table.nodes[nodeKind(node, vulnerabilities)].classes.slice();
     var marker = nodeMarker(node, vulnerabilities);
     if (marker !== null) classes = classes.concat(table.markers[marker].classes);
     if (nodeAssumed(node)) classes = classes.concat(table.markers.assumed.classes);
+    if (nodeNoWheel(node)) classes = classes.concat(noWheelMarker(table).classes);
     return classes;
   }
 
@@ -209,6 +220,75 @@
 
   function afterEdgeClasses(table, edge, response) { return afterClasses(table, afterEdgeKind(edge, response)); }
 
+  // ---------- after-surgery state of an organ (R7.8) ----------
+
+  function afterConflictState(node, edges, response) {
+    if (nodeKind(node) !== "conflict" || afterVersion(node.id, response) === null) return null;
+    var torn = (Array.isArray(edges) ? edges : []).filter(function (e) {
+      return e !== null && typeof e === "object" && e.conflict === true &&
+        (e.source === node.id || e.target === node.id);
+    });
+    if (torn.length && torn.every(function (e) { return afterEdgeKind(e, response) === "healed"; })) return "closed";
+    return "open";
+  }
+
+  function afterOsvEntry(nodeId, response) {
+    if (typeof nodeId !== "string") return null;
+    var osvAfter = own(response, "osv_after");
+    if (osvAfter === null || typeof osvAfter !== "object" || Array.isArray(osvAfter)) return null;
+    var entry = own(osvAfter, nodeId);
+    return entry !== null && typeof entry === "object" && !Array.isArray(entry) ? entry : null;
+  }
+
+  function afterCount(entry) {
+    if (entry === null || entry.is_unknown === true) return null;
+    var count = entry.dedup_count;
+    return Number.isInteger(count) && count >= 0 ? count : null;
+  }
+
+  function afterOsvKind(entry) {
+    var count = afterCount(entry);
+    if (count === null) return "osv-unknown";
+    return count > 0 ? "findings" : "clean";
+  }
+
+  function afterOsvText(table, entry) {
+    var kind = afterOsvKind(entry);
+    var e = table.after[kind];
+    if (kind !== "findings") return e.glyph + " " + e.text;
+    var count = afterCount(entry);
+    var text = e.glyph + " " + count + " " + (count === 1 ? e.text : e.text_many);
+    var worst = entry.worst_severity;
+    if (SEVERITY_ORDER.indexOf(worst) !== -1) text += ": " + worst;
+    else if (Object.prototype.hasOwnProperty.call(entry, "worst_severity") && worst === null) text += ": " + SEVERITY_UNKNOWN;
+    return text;
+  }
+
+  function afterStatusLines(table, node, edges, response) {
+    var kind = afterNodeKind(node, response);
+    if (kind !== "changed" && kind !== "unchanged") return null;
+    var conflict = afterConflictState(node, edges, response);
+    if (kind === "unchanged" && conflict !== "closed") return null;
+    var lines = [];
+    if (conflict === "closed") lines.push(table.after.closed.label);
+    else if (conflict === "open") lines.push(table.after.open.glyph + " " + table.after.open.label);
+    lines.push(afterOsvText(table, afterOsvEntry(node.id, response)));
+    return lines;
+  }
+
+  function afterOverlayClasses(table, node, edges, response) {
+    var kind = afterNodeKind(node, response);
+    if (kind === null) return [];
+    if (kind === "removed") return table.after.removed.classes.slice();
+    var conflict = afterConflictState(node, edges, response);
+    if (afterStatusLines(table, node, edges, response) === null) {
+      return conflict === "open" ? [] : table.after.calm.classes.slice();
+    }
+    var classes = kind === "changed" ? table.after.changed.classes.slice() : [];
+    if (conflict !== null) classes = classes.concat(table.after[conflict].classes);
+    return classes.concat(table.after[afterOsvKind(afterOsvEntry(node.id, response))].classes);
+  }
+
   var api = {
     SEVERITY_UNKNOWN: SEVERITY_UNKNOWN,
     own: own,
@@ -216,6 +296,8 @@
     nodeKind: nodeKind,
     nodeMarker: nodeMarker,
     nodeAssumed: nodeAssumed,
+    nodeNoWheel: nodeNoWheel,
+    noWheelMarker: noWheelMarker,
     nodeClasses: nodeClasses,
     worstSeverity: worstSeverity,
     severityText: severityText,
@@ -232,7 +314,13 @@
     afterNodeKind: afterNodeKind,
     afterNodeClasses: afterNodeClasses,
     afterEdgeKind: afterEdgeKind,
-    afterEdgeClasses: afterEdgeClasses
+    afterEdgeClasses: afterEdgeClasses,
+    afterConflictState: afterConflictState,
+    afterOsvEntry: afterOsvEntry,
+    afterOsvKind: afterOsvKind,
+    afterOsvText: afterOsvText,
+    afterStatusLines: afterStatusLines,
+    afterOverlayClasses: afterOverlayClasses
   };
 
   if (typeof module === "object" && module.exports) module.exports = api;

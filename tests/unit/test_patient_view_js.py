@@ -125,7 +125,9 @@ const steps = [];
   steps.push(["landing", legend()]);
   byId.summon.fire("click"); await settle();
   steps.push(["first load", legend()]);
-  const chips = byId["status-chips"].children.map((li) => ({ cls: li.className, text: li.textContent }));
+  const chips = byId["status-chips"].children.map((li) => ({ cls: li.className, text: li.textContent,
+                                                             title: li.getAttribute("title") }));
+  const summary = byId["patient-summary"].textContent;
   const organs = byId["organ-list"].children.map((li) => {
     const b = li.children[0];
     return { id: b.dataset.organ, status: b.children[3].textContent };
@@ -156,7 +158,7 @@ const steps = [];
   served = data.calm;
   byId.summon.fire("click"); await settle();
   next.calm = cta();
-  process.stdout.write(JSON.stringify({ steps, chips, organs, graphName, drawn: recorded, next }));
+  process.stdout.write(JSON.stringify({ steps, chips, summary, organs, graphName, drawn: recorded, next }));
 })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
 """
 
@@ -278,15 +280,26 @@ def test_graph_accessible_name_comes_from_the_payload(ui):
                                "0 Unknown. Use the organ list to explore it by keyboard.")
 
 
-def test_legend_folds_after_a_load_and_respects_the_user(ui):
+def test_legend_starts_folded_and_only_the_user_opens_it(ui):
+    """Task 19.1: folded on the cold slab too (its key names the colours); loads and the
+    way back never open or close it."""
     assert ui["steps"] == [
-        ["landing", {"open": True, "collapsed": False}],
+        ["landing", {"open": False, "collapsed": True}],
         ["first load", {"open": False, "collapsed": True}],
-        ["back to the cold slab", {"open": True, "collapsed": False}],
+        ["back to the cold slab", {"open": False, "collapsed": True}],
         ["second load", {"open": False, "collapsed": True}],
         ["user opens it", {"open": True, "collapsed": False}],
         ["third load", {"open": True, "collapsed": False}],
     ]
+
+
+def test_vulnerable_chip_title_explains_the_infected_conflicts(ui):
+    """Task 19.1: the chip counts status Vulnerable; its title says where the other
+    infected organs are counted, matching the call to action."""
+    titles = {c["cls"]: c["title"] for c in ui["chips"]}
+    assert titles["chip chip-vulnerable"] == ("3 organs whose status is Vulnerable. 2 Conflict organs also have "
+                                              "known OSV findings and are counted under Conflict.")
+    assert titles["chip chip-conflict"] is None
 
 
 # --- P1-05: the next step after a load ------------------------------------------------
@@ -296,9 +309,17 @@ def test_a_sick_patient_gets_a_call_to_action_to_the_theatre(ui):
     """**Validates: Requirements 9.3**"""
     loaded = ui["next"]["loaded"]
     assert loaded["hidden"] is False and loaded["button"] is True
-    assert loaded["text"] == ("1 torn artery (requests \u2192 urllib3) and 5 organs with known OSV findings. "
+    # Task 19.1: the total (5) is split the way the chips count it (3 Vulnerable, 2 Conflict).
+    assert loaded["text"] == ("1 torn artery (requests \u2192 urllib3) and 5 organs with known OSV findings "
+                              "(3 Vulnerable; also infected: 2 Conflict). "
                               "Next: open a torn artery\u2019s organ to read the evidence, then plan a cure in "
                               "the operating theatre below.")
+
+
+def test_summary_says_the_target_instead_of_repeating_it(ui):
+    """Task 19.1: the header names the target; the summary under the graph does not repeat it."""
+    assert ui["summary"] == ("6 organs and 1 vessel, analysed for the target: 1 torn artery, 0 in the fog, "
+                             "0 on an assumed version (not pinned).")
 
 
 def test_the_call_to_action_focuses_the_theatre_without_smooth_scroll_under_reduced_motion(ui):

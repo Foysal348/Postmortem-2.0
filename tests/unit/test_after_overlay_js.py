@@ -118,12 +118,15 @@ const snap = () => ({
   banner: byId["after-banner"].hidden, whatIf: byId["surgery-banner"].hidden,
   text: byId["after-text"].textContent,
   nodes: Object.fromEntries(els.filter((e) => e.group === "nodes").map((e) => [e.id(), {
-    classes: [...e.classes].filter((c) => c.startsWith("after-")).sort(), label: e.data("label") }])),
+    classes: [...e.classes].filter((c) => c.startsWith("after-")).sort(), label: e.data("label"),
+    all: [...e.classes].sort() }])),
   edges: Object.fromEntries(els.filter((e) => e.group === "edges").map((e) => [e.data("source") + ">" + e.data("target"), {
     classes: [...e.classes].filter((c) => c.startsWith("after-")).sort(), label: e.data("label") }])),
   organs: Object.fromEntries(byId["organ-list"].children.map((li) => {
     const b = li.children[0];
-    return [b.dataset.organ, { after: b.getAttribute("data-after"), note: b.children[4].hidden ? null : b.children[4].textContent }];
+    return [b.dataset.organ, { after: b.getAttribute("data-after"), note: b.children[4].hidden ? null : b.children[4].textContent,
+      glyph: b.children[0].textContent, status: b.children[3].textContent,
+      osv: b.getAttribute("data-after-osv"), conflict: b.getAttribute("data-after-conflict") }];
   })),
 });
 const out = {};
@@ -135,6 +138,11 @@ const out = {};
   out.afterShownEvent = events.includes("postmortem:after-shown");
   G().clearAfter();
   out.cleared = snap();
+
+  out.planCShown = G().showAfter(data.planC, "Plan C");
+  out.planC = snap();
+  G().clearAfter();
+  out.planCCleared = snap();
 
   out.failedShown = G().showAfter(data.dies, "Your plan");
   out.inconclusiveShown = G().showAfter(data.inconclusive, "Your plan");
@@ -185,7 +193,23 @@ PASS = {
     "diff": [{"type": "removed", "text": "Flask==0.12.2", "line": 2},
              {"type": "removed", "text": "urllib3==1.24.1", "line": 9}, {"type": "added", "text": "urllib3==1.23", "line": 8}],
     "resolution": {"ok": True, "resolved": {"requests": "2.19.0", "urllib3": "1.23", "click": "6.7"}},
+    "osv_after": {"requests": {"version": "2.19.0", "dedup_count": 1, "is_unknown": False, "worst_severity": None},
+                  "urllib3": {"version": "1.23", "dedup_count": 0, "is_unknown": False, "worst_severity": None},
+                  "click": {"version": "6.7", "dedup_count": 0, "is_unknown": False, "worst_severity": None}},
 }
+# Plan C-like (R7.8): every version but click's changes; after counts are 0 for urllib3,
+# 2 HIGH findings for requests, and the OSV lookup for the new flask is Unknown.
+PLAN_C = {
+    "verdict": "The patient survives", "honesty": "Constraints satisfied - runtime not tested",
+    "operations": [{"kind": "set_pin", "package": "requests", "new_spec": "==2.34.2"}],
+    "diff": [],
+    "resolution": {"ok": True, "resolved": {"requests": "2.34.2", "urllib3": "2.8.0", "flask": "3.1.3", "click": "6.7"}},
+    "osv_after": {"requests": {"version": "2.34.2", "dedup_count": 2, "is_unknown": False, "worst_severity": "HIGH"},
+                  "urllib3": {"version": "2.8.0", "dedup_count": 0, "is_unknown": False, "worst_severity": None},
+                  "flask": {"version": "3.1.3", "dedup_count": None, "is_unknown": True, "worst_severity": None},
+                  "click": {"version": "6.7", "dedup_count": 0, "is_unknown": False, "worst_severity": None}},
+}
+CLEAN = "\u25cb No known OSV record (does not mean safe)"
 INCONCLUSIVE = {"verdict": "The surgery was inconclusive",
                 "resolution": {"ok": False, "inconclusive": True, "resolved": None}}
 FORCE_REMOVE = {"package": "urllib3", "impacted": [{"package": "requests", "specifier": "<1.24,>=1.21.1"}],
@@ -196,7 +220,7 @@ FORCE_REMOVE = {"package": "urllib3", "impacted": [{"package": "requests", "spec
 @pytest.fixture(scope="module")
 def graph():
     data = {"elements": _elements(), "table": VISUAL_LANGUAGE, "payload": PAYLOAD, "pass": PASS, "dies": DIES,
-            "inconclusive": INCONCLUSIVE, "forceRemove": FORCE_REMOVE}
+            "inconclusive": INCONCLUSIVE, "forceRemove": FORCE_REMOVE, "planC": PLAN_C}
     done = subprocess.run([NODE, "-e", GRAPH_RUNNER, str(JS_DIR)], input=json.dumps(data),
                           capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
     assert done.returncode == 0, done.stderr
@@ -220,18 +244,75 @@ def test_overlay_marks_changed_removed_and_healed_from_the_response(graph):
     on = graph["on"]
     assert on["banner"] is False
     assert on["text"].startswith("Your plan: 1 organ changes version, 1 torn artery closed, 1 organ not installed.")
-    assert "still describe the uploaded patient" in on["text"]
+    assert "still describe the uploaded patient" not in on["text"]
+    assert "Pale cyan marks the after state" in on["text"]
+    assert on["text"].endswith("The evidence drawer still shows the uploaded patient.")
     nodes, before = on["nodes"], graph["before"]["nodes"]
-    assert nodes["urllib3"]["classes"] == ["after-changed"]
-    assert nodes["urllib3"]["label"] == before["urllib3"]["label"].replace("urllib3 1.24.1", "urllib3 1.24.1 \u2192 1.23", 1)
+    # urllib3: new version, its conflict closed, no known OSV record for 1.23 (R7.8).
+    assert nodes["urllib3"]["classes"] == ["after-changed", "after-clean", "after-closed"]
+    assert nodes["urllib3"]["label"] == "urllib3 1.24.1 \u2192 1.23\nConflict closed (simulation)\n" + CLEAN
+    assert "node-conflict" not in nodes["urllib3"]["all"]
     assert nodes["flask"]["classes"] == ["after-removed"]
     assert nodes["flask"]["label"].split("\n")[0] == "flask 0.12.2 \u2192 not installed"
-    assert nodes["requests"] == before["requests"] and nodes["click"] == before["click"]
+    # requests keeps 2.19.0, but the torn artery it was in is closed: no red any more.
+    assert nodes["requests"]["classes"] == ["after-closed", "after-findings"]
+    assert nodes["requests"]["label"] == (
+        "requests 2.19.0\nConflict closed (simulation)\n\u2623 1 known OSV finding: severity unknown")
+    assert "node-conflict" not in nodes["requests"]["all"]
+    # click: same version, not in a conflict: status kept, faded.
+    assert nodes["click"]["classes"] == ["after-calm"] and nodes["click"]["label"] == before["click"]["label"]
+    assert "node-healthy" in nodes["click"]["all"]
     assert on["edges"]["requests>urllib3"] == {"classes": ["after-healed"], "label": "closed (simulation)"}
     assert on["edges"]["flask>click"]["classes"] == ["after-removed"]
-    assert on["organs"]["urllib3"] == {"after": "changed", "note": "After the surgery (simulation): 1.24.1 \u2192 1.23"}
-    assert on["organs"]["flask"] == {"after": "removed", "note": "After the surgery (simulation): not installed"}
-    assert on["organs"]["requests"] == {"after": None, "note": None}
+    organs, before_organs = on["organs"], graph["before"]["organs"]
+    assert organs["urllib3"] == {"after": "changed", "note": "After the surgery (simulation): 1.24.1 \u2192 1.23",
+                                 "glyph": "\u25cb", "status": "Conflict closed (simulation). " + CLEAN,
+                                 "osv": "clean", "conflict": "closed"}
+    assert organs["flask"] == {**before_organs["flask"], "after": "removed",
+                               "note": "After the surgery (simulation): not installed"}
+    assert organs["requests"] == {
+        "after": "unchanged", "note": "After the surgery (simulation): same version", "glyph": "\u2623",
+        "status": "Conflict closed (simulation). \u2623 1 known OSV finding: severity unknown",
+        "osv": "findings", "conflict": "closed"}
+    assert organs["click"] == before_organs["click"]
+
+
+def test_plan_c_like_overlay_shows_each_changed_organs_after_state(graph):
+    """New versions with 0, 2 HIGH and Unknown after findings: labels, classes and list
+    rows name the after state and never the uploaded status. **Validates: Requirements 7.8**"""
+    assert graph["planCShown"] is True
+    on, before = graph["planC"], graph["before"]
+    nodes, organs = on["nodes"], on["organs"]
+    assert on["text"].startswith("Plan C: 3 organs change version, 1 torn artery closed.")
+    assert nodes["requests"]["label"] == (
+        "requests 2.19.0 \u2192 2.34.2\nConflict closed (simulation)\n\u2623 2 known OSV findings: HIGH")
+    assert nodes["requests"]["classes"] == ["after-changed", "after-closed", "after-findings"]
+    assert nodes["urllib3"]["label"] == "urllib3 1.24.1 \u2192 2.8.0\nConflict closed (simulation)\n" + CLEAN
+    assert nodes["urllib3"]["classes"] == ["after-changed", "after-clean", "after-closed"]
+    assert nodes["flask"]["label"] == "flask 0.12.2 \u2192 3.1.3\n? OSV status unknown"
+    assert nodes["flask"]["classes"] == ["after-changed", "after-osv-unknown"]
+    # The uploaded status classes are gone from every changed organ (no red, no old halo).
+    for node_id in ("requests", "urllib3", "flask"):
+        assert not {"node-conflict", "node-vuln", "has-findings", "sev-unknown"} & set(nodes[node_id]["all"]), node_id
+        assert "Vulnerable" not in nodes[node_id]["label"] and "Conflict +" not in nodes[node_id]["label"]
+    assert nodes["click"] == {**before["nodes"]["click"], "classes": ["after-calm"],
+                              "all": sorted(before["nodes"]["click"]["all"] + ["after-calm"])}
+    assert organs["flask"]["status"] == "? OSV status unknown" and organs["flask"]["glyph"] == "?"
+    assert organs["flask"]["osv"] == "osv-unknown" and organs["flask"]["conflict"] is None
+    assert organs["requests"]["status"] == "Conflict closed (simulation). \u2623 2 known OSV findings: HIGH"
+    assert organs["urllib3"]["status"] == "Conflict closed (simulation). " + CLEAN
+    assert organs["click"] == before["organs"]["click"]
+    # Each list row says what its canvas label says.
+    for node_id in ("requests", "urllib3", "flask"):
+        assert organs[node_id]["status"] == ". ".join(nodes[node_id]["label"].split("\n")[1:])
+
+
+def test_clearing_plan_c_restores_every_label_class_and_row(graph):
+    """**Validates: Requirements 7.7, 7.8**"""
+    assert graph["planCCleared"]["banner"] is True
+    assert graph["planCCleared"]["nodes"] == graph["before"]["nodes"]
+    assert graph["planCCleared"]["edges"] == graph["before"]["edges"]
+    assert graph["planCCleared"]["organs"] == graph["before"]["organs"]
 
 
 def test_clear_puts_the_patient_back_as_uploaded(graph):
@@ -273,6 +354,11 @@ def test_overlay_colours_keep_contrast_and_motion_stops():
         assert contrast(hex_rgb(fg), banner) >= 4.5, fg
     graph_js = JS["graph.js"]
     assert "el.hasClass(AFTER_REMOVED_CLASS) || el.hasClass(HEALED_CLASS)" in graph_js
+    # R7.8: organs in their after state, and faded unchanged ones, hold still (their
+    # breathing period describes the uploaded status); faded labels keep full opacity.
+    assert 'var AFTER_STILL = ["changed", "closed", "calm"]' in graph_js
+    calm_rule = graph_js[graph_js.index('sel("after", "calm")'):]
+    assert "text-opacity" not in calm_rule[:calm_rule.index("} },")]
 
 
 # --- part 2: when the theatre turns the overlay on and off ----------------------------

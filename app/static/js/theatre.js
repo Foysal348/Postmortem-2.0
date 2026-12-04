@@ -9,9 +9,11 @@
  * - "Suggest a cure" fills the tray from POST /api/patients/{id}/suggest.
  * - "Operate" sends the tray to POST /api/patients/{id}/operations (pip dry-run).
  * - The demo patient gets rehearsed plans (two or three); "Compare" runs them one after
- *   the other (the server runs one resolver at a time), shows them side by side, and
- *   puts one comparison line above the cards, computed from the responses (changed
- *   lines, known OSV findings left, verdict). It never claims more than they show.
+ *   the other (the server runs one resolver at a time). Each plan's card appears as soon
+ *   as its run ends, under a line naming the plan still in surgery ("Rehearsing Plan B
+ *   (2 of 3)"). Once all are in, one comparison line goes above the cards, computed
+ *   from the responses (changed lines, known OSV findings left, verdict). It never
+ *   claims more than they show.
  *
  * Every verdict ("The patient survives" / "The patient dies on the table") is shown
  * with the honesty line from the server ("... - runtime not tested"). A surviving card
@@ -550,11 +552,16 @@
     return PM.graph.showAfter(r.body, title) === true;
   }
 
-  async function operate(title, ops) {
+  // The target is named in the header and in the theatre's lede; here it is "the target".
+  function rehearsing(ops) {
+    return "pip rehearses " + plural(ops.length, "operation", "operations") + " for the target\u2026";
+  }
+
+  async function operate(title, ops, line) {
     var mine = ++seq;
     afterOff();
     setBusy(true);
-    status("In surgery: pip rehearses " + plural(ops.length, "operation", "operations") + " for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)\u2026");
+    status(line || "In surgery: " + rehearsing(ops));
     var r = await api("/operations", { method: "POST", body: JSON.stringify({ operations: ops }) });
     if (mine !== seq) return null;
     setBusy(false);
@@ -584,13 +591,25 @@
     return p && Array.isArray(p.conflicts) ? p.conflicts.length : 0;
   }
 
+  // While Compare runs: the cards already in, then one line for the plan in surgery.
+  // Focus stays where it is; the status line (aria-live) speaks each step.
+  function showProgress(cards, line) {
+    var box = $("theatre-results");
+    box.className = "theatre-results compare";
+    box.replaceChildren.apply(box, cards.map(function (c) { return c.node; }).concat([el("p", "compare-progress", line)]));
+  }
+
   async function compare() {
     if (busy || plans.length < 2) return;
     var shown = plans.slice(0, MAX_PLANS);
     var cards = [];
     var lastStored = -1;
     for (var i = 0; i < shown.length; i += 1) {
-      var r = await operate(shown[i].title, shown[i].operations);
+      // "Rehearsing Plan B (2 of 3): pip rehearses 3 operations for the target..."
+      var line = "Rehearsing " + planName(shown[i]) + " (" + (i + 1) + " of " + shown.length + "): " +
+        rehearsing(shown[i].operations);
+      showProgress(cards, line);
+      var r = await operate(shown[i].title, shown[i].operations, line);
       if (!r) return;
       cards.push(card(shown[i].title, r));
       if (r.ok) lastStored = i;

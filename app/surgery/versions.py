@@ -32,6 +32,7 @@ from packaging.utils import InvalidSdistFilename, InvalidWheelFilename, canonica
 from packaging.version import InvalidVersion, Version
 
 from app.cache import Cache
+from app.metadata import is_server_error, retry_once
 
 SIMPLE_URL = "https://pypi.org/simple/{name}/"
 SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
@@ -139,6 +140,26 @@ def summarize(files: list) -> dict[Version, ReleaseInfo]:
     return out
 
 
+def pinned_target_wheel(urls: object) -> Optional[bool]:
+    """
+    Whether a pinned release has a wheel for the target (R2.13), from the `urls[]`
+    file list of the versioned PyPI JSON (/pypi/{name}/{version}/json). Pure.
+
+    The same filename tag and Requires-Python rules as summarize() (one code path).
+    The JSON names the field `requires_python`, the Simple API `requires-python`.
+    Yanked files count here: pip still installs a yanked file for an exact == pin
+    (PEP 592). None when there is no file list to read.
+    """
+    if not isinstance(urls, list):
+        return None
+    files = [
+        {"filename": u.get("filename"), "requires-python": u.get("requires_python"), "yanked": False}
+        for u in urls
+        if isinstance(u, dict)
+    ]
+    return any(r.target_wheel for r in summarize(files).values())
+
+
 def _parse_simple(response: httpx.Response) -> dict[Version, ReleaseInfo]:
     """Simple API JSON body -> ReleaseInfo per version. Raises VersionsUnavailable."""
     try:
@@ -171,7 +192,8 @@ async def fetch_versions(package: str, cache: Cache, client: httpx.AsyncClient) 
     if entry is not None and isinstance(entry[0], dict):
         return _from_cache(name, entry[0], url, entry[1])
     try:
-        response = await client.get(url, headers={"Accept": SIMPLE_ACCEPT})
+        # One retry after a timeout, connection error or HTTP 5xx (R2.14).
+        response = await retry_once(lambda: client.get(url, headers={"Accept": SIMPLE_ACCEPT}), is_server_error)
     except httpx.TimeoutException as exc:
         raise VersionsUnavailable("PyPI timeout") from exc
     except httpx.HTTPError as exc:

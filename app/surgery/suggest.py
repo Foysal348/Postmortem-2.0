@@ -10,6 +10,10 @@ Rules, in this order:
    release that has one and that its requirers allow; if there is none, remove the pin
    so the resolver may choose.
 
+When a conflict's specifier was read from an Assumed requirer (R4.3, assumed_side
+"requirer" or "both"), the reason says so (pip may pick an older requirer that
+accepts the current version) and a note names the alternative: pin the requirer.
+
 Prereleases and fully yanked releases are never suggested. A suggestion is not a
 verdict: it is built from declared constraints and file names only, and Operate (the
 pip dry-run) decides whether the constraints can be satisfied.
@@ -67,6 +71,45 @@ def _who_allows(graph: DeclaredGraph, name: str) -> str:
     return ", ".join(sources) + (" allows" if len(sources) == 1 else " allow")
 
 
+def _assumed_requirers(name: str, conflicts: list[Conflict]) -> list[Conflict]:
+    """Conflicts on `name` whose specifier was read from an Assumed requirer (R4.3), one per requirer."""
+    seen: dict[str, Conflict] = {}
+    for c in conflicts:
+        if c.required == name and c.assumed_side in ("requirer", "both"):
+            seen.setdefault(c.requirer, c)
+    return list(seen.values())
+
+
+def _at(c: Conflict) -> str:
+    return f"{c.requirer} {c.requirer_version}" if c.requirer_version is not None else c.requirer
+
+
+def _assumed_requirer_caveat(name: str, conflicts: list[Conflict]) -> str:
+    """
+    R4.3: the reason must say when the constraint comes from an Assumed requirer: pip
+    may pick an older requirer that accepts the current version, so the move may not
+    be needed at all.
+    """
+    assumed = _assumed_requirers(name, conflicts)
+    if not assumed:
+        return ""
+    only = all(c.assumed_side in ("requirer", "both") for c in conflicts if c.required == name)
+    at = ", ".join(_at(c) for c in assumed)
+    version = assumed[0].pinned_version
+    olders = " or ".join(f"an older {c.requirer}" for c in assumed)
+    return (f"The constraint comes {'only ' if only else ''}from an assumed version ({at}, not pinned): "
+            f"pip may pick {olders} that accepts {name} {version}, so this change may not be needed.")
+
+
+def _assumed_requirer_alternative(name: str, conflicts: list[Conflict]) -> str:
+    assumed = _assumed_requirers(name, conflicts)
+    if not assumed:
+        return ""
+    who = ", ".join(c.requirer for c in assumed)
+    return (f"{name}: instead of moving {name}, you can Set pin on {who} to an older release that accepts "
+            f"{name} {assumed[0].pinned_version}, then Operate: the resolver decides.")
+
+
 def suggest_cure(
     graph: DeclaredGraph,
     conflicts: list[Conflict],
@@ -97,15 +140,19 @@ def suggest_cure(
         if index is None:
             notes.append(f"{name}: versions could not be listed ({errors.get(name, 'unknown reason')}); left as is.")
             continue
+        caveat = _assumed_requirer_caveat(name, conflicts)
         found = _candidates(index, spec)
         if found:
             best = found[-1]
             add(Operation(kind="set_pin", package=name, new_spec=f"=={best}"),
                 f"Highest release that every requirer allows ({spec or 'any version'}, from {_requirers(graph, name)}) "
-                f"and that has a wheel for the target.", index)
+                f"and that has a wheel for the target." + (f" {caveat}" if caveat else ""), index)
         else:
             notes.append(f"{name}: no release satisfies {spec} with a wheel for the target. "
-                         f"Change the requirer instead ({_requirers(graph, name)}).")
+                         f"Change the requirer instead ({_requirers(graph, name)})." + (f" {caveat}" if caveat else ""))
+        alternative = _assumed_requirer_alternative(name, conflicts)
+        if alternative:
+            notes.append(alternative)
 
     for node in graph.nodes():
         if not node.is_root or node.pinned_version is None or node.id in handled:

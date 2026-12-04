@@ -34,7 +34,7 @@
     "Reading wheel METADATA by candlelight\u2026",
     "Asking OSV which wounds are already on record\u2026",
     "Tracing arteries for torn constraints\u2026",
-    "Checking every organ against CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17)\u2026"
+    "Checking every organ against the target named at the top\u2026"
   ];
 
   var VL = JSON.parse(document.getElementById("visual-language").textContent);
@@ -146,6 +146,41 @@
   // (P2-01): "0 Conflict" (no torn artery in the declared graph) and "0 Unknown"
   // (every organ has evidence). "0 Vulnerable", "0 Healthy" and "0 Unpinned, assumed
   // OK" are hidden: they are noise, and "0 Vulnerable" could read as a clean bill.
+  // Organs with known OSV findings whose status is not "vulnerable" (a conflict or an
+  // Unknown organ that is also infected), counted per status in chip order, so the
+  // chips and the sentences under the graph use one definition (task 19.1).
+  function alsoInfected(payload) {
+    var nodes = payload && Array.isArray(payload.nodes) ? payload.nodes : [];
+    var by = {};
+    nodes.forEach(function (n) {
+      if (n && hasFindings(n) && n.status !== "vulnerable") by[n.status] = (by[n.status] || 0) + 1;
+    });
+    return STATUS_ORDER.filter(function (s) { return by[s]; }).map(function (s) {
+      return { status: s, count: by[s], label: VL.nodes[s].label };
+    });
+  }
+
+  // "7 organs with known OSV findings (5 Vulnerable; also infected: 2 Conflict)": the
+  // breakdown appears only when the total differs from the Vulnerable chip.
+  function findingsBreakdown(payload, infected) {
+    var also = alsoInfected(payload);
+    if (!also.length) return "";
+    var vulnerable = infected - also.reduce(function (sum, a) { return sum + a.count; }, 0);
+    return " (" + (vulnerable ? vulnerable + " " + VL.nodes.vulnerable.label + "; " : "") + "also infected: " +
+      also.map(function (a) { return a.count + " " + a.label; }).join(", ") + ")";
+  }
+
+  function chipTitle(status, n, payload) {
+    if (status !== "vulnerable") return null;
+    var also = alsoInfected(payload);
+    var text = plural(n, "organ", "organs") + " whose status is " + VL.nodes.vulnerable.label + ".";
+    also.forEach(function (a) {
+      text += " " + plural(a.count, a.label + " organ also has", a.label + " organs also have") +
+        " known OSV findings and " + (a.count === 1 ? "is" : "are") + " counted under " + a.label + ".";
+    });
+    return text;
+  }
+
   function renderChips(payload) {
     var list = $("status-chips");
     list.replaceChildren();
@@ -157,6 +192,8 @@
       if (n === 0 && ZERO_CHIPS.indexOf(status) === -1) return;
       var li = document.createElement("li");
       li.className = "chip chip-" + status;
+      var title = chipTitle(status, n, payload);
+      if (title) li.setAttribute("title", title);
       var glyph = document.createElement("span");
       glyph.className = "chip-glyph";
       glyph.setAttribute("aria-hidden", "true");
@@ -172,19 +209,11 @@
 
   // ---------- legend ----------
 
-  // The legend is open on the cold slab and folds to its title once a patient loads,
-  // so the graph gets the width (P1-07). Once the user opens or closes it themselves,
-  // the page leaves it as they set it for the rest of the session.
-  var legendTouched = false;
-
+  // The legend starts folded on every screen (task 19.1, review round 3): its one-line
+  // key names the colour code, so the cold slab keeps one call to action and the graph
+  // gets the width (P1-07). Only the user opens or closes it; the page never does.
   function syncLegendClass() {
     document.body.classList.toggle("legend-collapsed", !$("legend-details").open);
-  }
-
-  function setLegendOpen(open) {
-    if (legendTouched) return;
-    $("legend-details").open = open;
-    syncLegendClass();
   }
 
   // ---------- the next step after a load (P1-05) ----------
@@ -211,10 +240,12 @@
       var c = conflicts[0] || {};
       text = plural(conflicts.length, "torn artery", "torn arteries") +
         (conflicts.length === 1 ? " (" + c.requirer + " \u2192 " + c.required + ")" : "") +
-        (infected ? " and " + plural(infected, "organ", "organs") + " with known OSV findings" : "") +
+        (infected ? " and " + plural(infected, "organ", "organs") + " with known OSV findings" +
+          findingsBreakdown(payload, infected) : "") +
         ". Next: open a torn artery\u2019s organ to read the evidence, then plan a cure in the operating theatre below.";
     } else if (infected) {
-      text = plural(infected, "organ has", "organs have") + " known OSV findings. Next: open an infected organ " +
+      text = plural(infected, "organ has", "organs have") + " known OSV findings" +
+        findingsBreakdown(payload, infected) + ". Next: open an infected organ " +
         "to read its records, then rehearse an upgrade in the operating theatre below.";
     } else {
       text = "No torn artery and no known OSV finding in the declared graph" +
@@ -435,8 +466,7 @@
     setText($("graph-label"), payload.graph_label || "");
     setText($("patient-summary"),
       plural(Number(summary.node_count || 0), "organ", "organs") + " and " +
-      plural(Number(summary.edge_count || 0), "vessel", "vessels") + ", analysed for " +
-      (payload.target_environment_label || "the target environment") + ": " +
+      plural(Number(summary.edge_count || 0), "vessel", "vessels") + ", analysed for the target: " +
       plural(Number(summary.conflict_count || 0), "torn artery", "torn arteries") + ", " +
       Number(summary.unknown_count || 0) + " in the fog, " +
       Number(counts["unpinned-ok"] || 0) + " on an assumed version (not pinned).");
@@ -450,7 +480,6 @@
     }
 
     show("patient");
-    setLegendOpen(false);
     announce("Autopsy complete for " + state.patientName + ". " +
       STATUS_ORDER.map(function (s) { return Number(counts[s] || 0) + " " + VL.nodes[s].label.toLowerCase(); }).join(", ") +
       ". Heart monitor: " + VL.ecg[ecg].label + ". Declared graph, not a resolver result.");
@@ -476,7 +505,6 @@
     setText($("patient-name"), "No patient on the slab");
     hideLandingMessage();
     show("landing");
-    setLegendOpen(true);
     announce("The slab is cold again. Click " + quoted("Summon the demo patient") + " or drop a requirements.txt.");
   }
 
@@ -525,9 +553,8 @@
     window.addEventListener("dragover", function (e) { e.preventDefault(); });
     window.addEventListener("drop", function (e) { e.preventDefault(); });
 
-    // A click on the summary (keyboard Enter or Space fires it too) is the user's choice.
-    $("legend-summary").addEventListener("click", function () { legendTouched = true; });
     $("legend-details").addEventListener("toggle", syncLegendClass);
+    syncLegendClass();
 
     $("go-theatre").addEventListener("click", goToTheatre);
     $("retry").addEventListener("click", function () { loadPatient(); });

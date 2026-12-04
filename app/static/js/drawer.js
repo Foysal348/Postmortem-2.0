@@ -63,7 +63,7 @@
       "Click \u201c" + FORCE_LABEL + "\u201d to see who leans on it."
   };
   var ASSUMED_NOTE = "Your manifest does not pin this package, so the slab examined the newest release " +
-    "on PyPI that satisfies the declared specifier, is not yanked and has a wheel for CPython 3.12, Linux x86_64 (manylinux2014 / glibc 2.17). " +
+    "on PyPI that satisfies the declared specifier, is not yanked and has a wheel for the target. " +
     "An assumption, not pip's resolution: pip may pick another version.";
   var GLIBC_NOTE = "On newer Linux (glibc 2.28+), pip may pick a newer release with different findings.";
 
@@ -132,6 +132,47 @@
     return el("span", "ev-url", String(id));
   }
 
+  // ---------- readable UTC times (task 19.1) ----------
+  // "2026-12-03 07:15 UTC" from an ISO 8601 time that carries a zone (R2.12; tech.md:
+  // label shown times as UTC). The exact value sent stays in the title, and a valid
+  // HTML datetime (UTC, milliseconds) in the datetime attribute. A value without a zone,
+  // or one that does not parse, is shown as sent: it is never guessed to be UTC.
+  var ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})$/i;
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  function utcDate(iso) {
+    var m = ISO_TIME.exec(typeof iso === "string" ? iso.trim() : "");
+    if (!m) return null;
+    var month = Number(m[2]);
+    var day = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6] || 0) > 59) {
+      return null;
+    }
+    var offset = 0;
+    if (m[8].toUpperCase() !== "Z") {
+      var digits = m[8].slice(1).replace(":", "");
+      offset = (m[8].charAt(0) === "-" ? -1 : 1) * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2)));
+    }
+    var ms = Date.UTC(Number(m[1]), month - 1, day, Number(m[4]), Number(m[5]), Number(m[6] || 0),
+      Number(((m[7] || "") + "000").slice(0, 3))) - offset * 60000;
+    return isNaN(ms) ? null : new Date(ms);
+  }
+
+  function utcText(date) {
+    return date.getUTCFullYear() + "-" + pad2(date.getUTCMonth() + 1) + "-" + pad2(date.getUTCDate()) + " " +
+      pad2(date.getUTCHours()) + ":" + pad2(date.getUTCMinutes()) + " UTC";
+  }
+
+  function timeNode(iso) {
+    var date = utcDate(iso);
+    if (!date) return el("span", "ev-time", String(iso));
+    var t = el("time", "ev-time", utcText(date));
+    t.setAttribute("datetime", date.toISOString());
+    t.setAttribute("title", String(iso));
+    return t;
+  }
+
   function rows(pairs) {
     var dl = el("dl", "ev");
     pairs.forEach(function (pair) {
@@ -148,7 +189,7 @@
     return rows([
       ["Source", ev.source || "unknown"],
       ["URL", ev.url ? httpsLink(ev.url) : "none recorded"],
-      ["Fetched at", ev.fetched_at || "not recorded"]
+      ["Fetched at", ev.fetched_at ? timeNode(ev.fetched_at) : "not recorded"]
     ]);
   }
 
@@ -192,7 +233,23 @@
     var text = VL.nodes[kind].glyph + " " + (kind === "unknown" ? UNKNOWN_NO_EVIDENCE : VL.nodes[kind].label);
     if (marker !== null) text += " \u00b7 " + VL.markers[marker].label;
     if (V.nodeAssumed(node) && kind !== "unpinned-ok") text += " \u00b7 " + VL.markers.assumed.label;
+    if (V.nodeNoWheel(node)) text += " \u00b7 " + V.noWheelMarker(VL).glyph + " " + V.noWheelMarker(VL).label;
     return text;
+  }
+
+  // R2.13: the pinned version has files on PyPI but no wheel for the target.
+  function noWheelSection(node) {
+    var marker = V.noWheelMarker(VL);
+    var s = section(marker.label);
+    s.append(line("ev-warn", marker.label + ": pip cannot install " + node.id +
+      (node.version ? " " + node.version : "") + " there."));
+    s.append(line("ev-note", "Read from the file names PyPI lists for this release: none is a wheel " +
+      "tagged for the target (or pure Python) whose Requires-Python allows 3.12, and no setup.py is " +
+      "ever run here. The status above is unchanged. Set pin to a release with a wheel for the target, " +
+      "or try Suggest a cure in the theatre."));
+    s.append(line("ev-note", "Where the file list came from:"));
+    s.append(evidenceRows(node.target_wheel_evidence));
+    return s;
   }
 
   function assumedSection(node) {
@@ -227,20 +284,44 @@
     return s;
   }
 
+  // R4.3: which side of the conflict is at an assumed version, in words. Records from
+  // before assumed_side existed carry only assumed=true, which meant the required side.
+  function assumedSide(c) {
+    if (c.assumed_side === "required" || c.assumed_side === "requirer" || c.assumed_side === "both") {
+      return c.assumed_side;
+    }
+    return c.assumed === true ? "required" : null;
+  }
+
+  function conflictLines(c) {
+    var side = assumedSide(c);
+    var out = [];
+    if (side === "required" || side === "both") {
+      out.push([null, "The assumed version of " + c.required + " is " + c.pinned_version +
+        " (not pinned), which that specifier excludes."]);
+    } else {
+      out.push([null, "The manifest pins " + c.required + " " + c.pinned_version +
+        ", which that specifier excludes."]);
+    }
+    if (side === "requirer" || side === "both") {
+      out.push(["ev-assumed", "The requirer is at an assumed version (" + c.requirer +
+        (c.requirer_version ? " " + c.requirer_version : "") + ", not pinned): pip may pick an older " +
+        c.requirer + " that accepts " + c.required + " " + c.pinned_version + ", so this conflict may not " +
+        "exist for pip."]);
+    }
+    if (side === "required" || side === "both") {
+      out.push(["ev-assumed", "This conflict is on an assumed version: pip may pick another " +
+        "version of " + c.required + "."]);
+    }
+    return out;
+  }
+
   function conflictSection(conflicts, id) {
     var s = section("Torn arteries");
     conflicts.forEach(function (c) {
       var card = el("div", "ev-card");
       card.append(line("ev-strong", c.requirer + " requires " + c.required + " " + specText(c.specifier)));
-      if (c.assumed === true) {
-        card.append(line(null, "The assumed version of " + c.required + " is " + c.pinned_version +
-          " (not pinned), which that specifier excludes."));
-        card.append(line("ev-assumed", "This conflict is on an assumed version: pip may pick another " +
-          "version of " + c.required + "."));
-      } else {
-        card.append(line(null, "The manifest pins " + c.required + " " + c.pinned_version +
-          ", which that specifier excludes."));
-      }
+      conflictLines(c).forEach(function (l) { card.append(line(l[0], l[1])); });
       card.append(evidenceRows(c.evidence));
       s.append(card);
     });
@@ -297,9 +378,9 @@
       (Array.isArray(f.advisories) ? f.advisories : []).forEach(function (a) {
         var ev = a.evidence || {};
         li.append(line("finding-record", "Record ", osvLink(a.id),
-          a.modified_at ? ", modified " + a.modified_at : "",
+          a.modified_at ? ", modified " : null, a.modified_at ? timeNode(a.modified_at) : null,
           ". Fetched from ", httpsLink(ev.url, "the OSV API"),
-          ev.fetched_at ? " at " + ev.fetched_at : "", "."));
+          ev.fetched_at ? " at " : null, ev.fetched_at ? timeNode(ev.fetched_at) : null, "."));
       });
       list.append(li);
     });
@@ -399,6 +480,7 @@
     var conflictFirst = section === "conflict" && conflicts.length > 0;
     if (conflictFirst) body.append(conflictSection(conflicts, node.id));
     body.append(chartSection(node, vulns, cur.requirements));
+    if (V.nodeNoWheel(node)) body.append(noWheelSection(node));
     if (V.nodeAssumed(node)) body.append(assumedSection(node));
     if (kind === "unknown") body.append(fogSection(node));
     if (conflicts.length && !conflictFirst) body.append(conflictSection(conflicts, node.id));
