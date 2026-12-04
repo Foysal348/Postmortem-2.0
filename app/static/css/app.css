@@ -176,6 +176,8 @@ body.no-patient .skip-link[href="#organ-list-title"] { display: none; }
 .chip-conflict { border-color: var(--blood); color: var(--blood); }
 .chip-unknown { border-color: var(--fog); color: var(--fog); border-style: dashed; }
 .chip-unpinned-ok { border-color: var(--fog); color: var(--bone-dim); border-style: dashed; }
+/* Shown only while the after-surgery overlay is on: the chips still count the upload. */
+.chips-note { margin: 0.25rem 0 0; font-size: 0.82rem; font-style: italic; color: var(--calm); }
 
 /* ---------- the slab ---------- */
 

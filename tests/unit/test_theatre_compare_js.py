@@ -54,6 +54,8 @@ const results = () => {
       text: c.textContent,
     })),
     status: byId["theatre-status"].textContent,
+    theatreText: box.textContent + "\n" + byId["theatre-status"].textContent,
+    announced: (log.filter((x) => x[0] === "announce").slice(-1)[0] || [])[1] || null,
     compareLabel: byId.compare.textContent,
   };
 };
@@ -82,6 +84,19 @@ const results = () => {
   PostMortem.theatre.add({ kind: "set_pin", package: "six", new_spec: ">=1.16" });
   byId.operate.click(); await settle();
   out.tray = results();
+
+  // Task 20.1: Operate brings the result card into view (reduced motion: no smooth scroll).
+  const scrolls = [];
+  El.prototype.scrollIntoView = function (o) { scrolls.push({ cls: this.className, opts: o }); };
+  PostMortem.reducedMotion = () => false;
+  byId.operate.click(); await settle();
+  PostMortem.reducedMotion = () => true;
+  byId.operate.click(); await settle();
+  byId["clear-tray"].click();
+  PostMortem.theatre.add({ kind: "set_pin", package: "werkzeug", new_spec: "==9.9" });
+  byId.operate.click(); await settle();
+  out.scrolls = scrolls;
+  out.focused = document.activeElement && document.activeElement.className;
   process.stdout.write(JSON.stringify(out));
 })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
 """
@@ -182,7 +197,29 @@ def test_two_plans_get_one_comparison_line_from_the_responses(run):
     assert two["compareLabel"] == "Compare A vs B"
     assert two["summary"] == ("Both close the torn artery with 3 changed lines each; 44 known OSV findings remain "
                               "after each. Closing the conflict is not the same as healing the patient.")
-    assert two["status"] == two["summary"] + " Constraint pass only; runtime not tested."
+    # Task 20.1: the status line no longer repeats the summary (judge-2 P0 3).
+    assert two["status"] == ("Compare finished: see the comparison above the cards. "
+                             "Constraint pass only; runtime not tested.")
+
+
+def test_the_comparison_sentence_is_written_once_and_announced(run):
+    """Task 20.1: once in the theatre (results + status line); the screen reader hears it.
+    **Validates: Requirements 7.5**"""
+    for key in ("two", "three", "mixed", "shipped"):
+        r = run[key]
+        assert (r["theatreText"].count(r["summary"]), key) == (1, key)
+        assert r["announced"] == "Compare finished. " + r["summary"] + " Constraint pass only; runtime not tested."
+
+
+def test_operate_scrolls_the_result_card_into_view(run):
+    """Task 20.1 (judge-1 P1): smooth normally, auto under reduced motion, for a pass and
+    a death; focus stays on the card heading. **Validates: Requirements 7.4**"""
+    assert run["scrolls"] == [
+        {"cls": "result-card result-survives", "opts": {"behavior": "smooth", "block": "start"}},
+        {"cls": "result-card result-survives", "opts": {"behavior": "auto", "block": "start"}},
+        {"cls": "result-card result-dies", "opts": {"behavior": "auto", "block": "start"}},
+    ]
+    assert run["focused"] == "result-title"
 
 
 def test_three_plans_name_the_difference(run):

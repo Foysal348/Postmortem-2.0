@@ -109,7 +109,8 @@ def test_the_comparison_line_and_report_link_come_once_all_are_in(steps):
     assert not any(c.startswith("compare-progress") for c in end["children"])
     assert end["children"][0].startswith("compare-summary:All three ")
     assert "so the report holds Plan C; Plan A and Plan B are not in it." in end["children"][-1]
-    assert end["status"].endswith(" Constraint pass only; runtime not tested.")
+    assert end["status"] == ("Compare finished: see the comparison above the cards. "
+                             "Constraint pass only; runtime not tested.")
     assert end["focused"] == "Plan A: lower urllib3"
 
 

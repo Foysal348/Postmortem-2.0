@@ -412,6 +412,14 @@
     if (cards[0]) cards[0].heading.focus();
   }
 
+  // After Operate the result card can land below the fold: bring its top into view,
+  // without smooth scrolling under prefers-reduced-motion.
+  function reveal(c) {
+    if (!c.node.scrollIntoView) return;
+    var still = PM.reducedMotion ? PM.reducedMotion() : false;
+    c.node.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+  }
+
   // ---------- the comparison line (P1-03) ----------
   // Computed from the responses only: changed lines, known OSV findings left (null
   // when any package could not be checked), and the verdict. Works for 2 or 3 plans.
@@ -575,6 +583,7 @@
     var c = card("Your plan", r);
     if (r.ok) reportAfterSurgery("your plan", c);
     show([c], false);
+    reveal(c);
     monitor([c], "Your plan");
     var overlaid = afterOn(c, r, "Your plan");
     status(c.survives ? "The patient survives: constraints satisfied, runtime not tested." +
@@ -623,7 +632,11 @@
       : null;
     show(cards, true, summary, report);
     monitor(cards, joinNames(names));
-    status(line + " Constraint pass only; runtime not tested.");
+    // The comparison is written once, above the cards; the status line points at it
+    // and the screen reader hears the comparison itself.
+    $("theatre-status").textContent = "Compare finished: see the comparison above the cards. " +
+      "Constraint pass only; runtime not tested.";
+    PM.announce("Compare finished. " + line + " Constraint pass only; runtime not tested.");
   }
 
   async function suggest() {

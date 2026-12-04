@@ -352,15 +352,22 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
   - [x] 19.4 After-surgery overlay shows the after state
     - Changed organs show closed conflicts and the known OSV findings for the version pip picked; pre-surgery status not shown as current
     - _Requirements: R7.7, R7.8_
-  - [ ] 19.5 Kiro evidence and docs
+  - [x] 19.5 Kiro evidence and docs
     - Hook passes the saved path; KIRO_LOG hashes for the new commits and no "uncommitted" rows; true counts; trailer, task-runner and R10-date wording; freeze note; MCP browsing and favicon story; screenshots retaken
+    - _Requirements: R8.1_
+- [x] 20. Round-4 review fixes (docs/reviews/round4/summary.md)
+  - [x] 20.1 Small UI fixes in the theatre and header
+    - Header conflict count labelled "as uploaded" during the after-surgery overlay; Compare summary rendered once; result card scrolled into view after Operate (respecting reduced motion); hint explaining "2 Conflict" vs "1 torn artery"
+    - _Requirements: R7.4, R7.5, R7.8, R9.2, R9.4_
+  - [x] 20.2 Submission text made exact
+    - Video link in README and DEVPOST; one identical Claude statement with the true commit count; KIRO_LOG stale lines and commit count; P1-P17 in tasks.md notes; three DEVPOST lines made exact; the 4 Dec live smoke check in KIRO_LOG and README
     - _Requirements: R8.1_
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for a faster MVP; core implementation tasks are never optional
 - Each task references specific requirements (R-IDs) and properties (P-IDs) for traceability
 - Checkpoints ensure incremental validation between phases; the Gate 1 checkpoint (task 7) validates R3/R4 before proceeding to R5
-- Property tests validate universal correctness properties (P1–P14) with Hypothesis; unit/integration tests validate specific examples and edge cases
+- Property tests validate universal correctness properties (P1–P17) with Hypothesis; unit/integration tests validate specific examples and edge cases
 - P1 tasks (14–15) are deferred and build on the P0 foundation; property P7 is P1-deferred because it depends on R7
 - All external-service failures are caught in the adapter layer and converted to Unknown results (R2.10) — the system never crashes from an external failure
 - The closed `NodeStatus` enum makes "Unknown as healthy" unrepresentable (R2.11, P6) — this is a structural guarantee, not a runtime check
@@ -417,7 +424,9 @@ The domain layer (`validate.py`, `graph.py`, pure parsing in `metadata.py`/`osv.
     { "id": 43, "tasks": ["19.1", "19.2"] },
     { "id": 44, "tasks": ["19.3"] },
     { "id": 45, "tasks": ["19.4"] },
-    { "id": 46, "tasks": ["19.5"] }
+    { "id": 46, "tasks": ["19.5"] },
+    { "id": 47, "tasks": ["20.1"] },
+    { "id": 48, "tasks": ["20.2"] }
   ]
 }
 ```

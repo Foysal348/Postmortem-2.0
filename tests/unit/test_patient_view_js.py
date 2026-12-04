@@ -272,7 +272,8 @@ def test_zero_chips_are_hidden_except_conflict_and_unknown(ui):
     chips = {c["cls"]: c["text"] for c in ui["chips"]}
     assert set(chips) == {"chip chip-conflict", "chip chip-vulnerable", "chip chip-unknown", "chip chip-healthy"}
     assert chips["chip chip-unknown"] == "?0Unknown"
-    assert chips["chip chip-conflict"] == "\u27162Conflict"
+    # Task 20.1: the Conflict chip ends with its hint in visually-hidden text.
+    assert chips["chip chip-conflict"] == "\u27162Conflict (" + CONFLICT_HINT + ")"
 
 
 def test_graph_accessible_name_comes_from_the_payload(ui):
@@ -299,7 +300,19 @@ def test_vulnerable_chip_title_explains_the_infected_conflicts(ui):
     titles = {c["cls"]: c["title"] for c in ui["chips"]}
     assert titles["chip chip-vulnerable"] == ("3 organs whose status is Vulnerable. 2 Conflict organs also have "
                                               "known OSV findings and are counted under Conflict.")
-    assert titles["chip chip-conflict"] is None
+    assert titles["chip chip-conflict"] == CONFLICT_HINT
+
+
+CONFLICT_HINT = ("2 organs in conflict, 1 torn artery: each torn artery joins two organs (the one that requires "
+                 "and the one required), and one organ can be in several, so the two counts can differ.")
+
+
+def test_conflict_chip_explains_organs_versus_torn_arteries(ui):
+    """Task 20.1 (judge-2 P1): "2 Conflict" counts organs, "1 torn artery" counts conflict
+    records; the chip's tooltip and hidden text say so. **Validates: Requirements 9.2, 9.4**"""
+    chip = next(c for c in ui["chips"] if c["cls"] == "chip chip-conflict")
+    assert chip["title"] == CONFLICT_HINT
+    assert chip["text"].endswith("(" + CONFLICT_HINT + ")")
 
 
 # --- P1-05: the next step after a load ------------------------------------------------

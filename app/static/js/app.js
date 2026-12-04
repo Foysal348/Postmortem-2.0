@@ -170,7 +170,18 @@
       also.map(function (a) { return a.count + " " + a.label; }).join(", ") + ")";
   }
 
+  // The Conflict chip counts organs whose status is Conflict; the monitor counts torn
+  // arteries (conflict records between two organs). The hint says why they differ.
+  function conflictHint(n, payload) {
+    var m = payload && Array.isArray(payload.conflicts) ? payload.conflicts.length : 0;
+    if (n === 0 && m === 0) return null;
+    return plural(n, "organ", "organs") + " in conflict, " + plural(m, "torn artery", "torn arteries") +
+      ": each torn artery joins two organs (the one that requires and the one required), and one organ " +
+      "can be in several, so the two counts can differ.";
+  }
+
   function chipTitle(status, n, payload) {
+    if (status === "conflict") return conflictHint(n, payload);
     if (status !== "vulnerable") return null;
     var also = alsoInfected(payload);
     var text = plural(n, "organ", "organs") + " whose status is " + VL.nodes.vulnerable.label + ".";
@@ -203,8 +214,26 @@
       var word = document.createElement("span");
       word.textContent = entry.label;
       li.append(glyph, num, word);
+      if (status === "conflict" && title) {
+        // The tooltip is not read by every screen reader; the same sentence, hidden.
+        var hint = document.createElement("span");
+        hint.className = "visually-hidden";
+        hint.textContent = " (" + title + ")";
+        li.append(hint);
+      }
       list.append(li);
     });
+    syncAsUploaded();
+  }
+
+  // While the after-surgery overlay is on (#after-banner shown by graph.js), the chips
+  // still count the patient as uploaded: say so beside them and in the list's name.
+  // Every path that shows or hides the overlay toggles the banner's hidden attribute.
+  function syncAsUploaded() {
+    var banner = $("after-banner");
+    var on = Boolean(state.payload) && Boolean(banner) && !banner.hidden;
+    $("chips-as-uploaded").hidden = !on;
+    $("status-chips").setAttribute("aria-label", on ? "Organs by status, as uploaded" : "Organs by status");
   }
 
   // ---------- legend ----------
@@ -555,6 +584,12 @@
 
     $("legend-details").addEventListener("toggle", syncLegendClass);
     syncLegendClass();
+
+    // Show, "Show the patient as uploaded", Clear the tray, a new surgery, a force
+    // remove and a new patient all go through the banner's hidden attribute.
+    if (window.MutationObserver) {
+      new MutationObserver(syncAsUploaded).observe($("after-banner"), { attributes: true, attributeFilter: ["hidden"] });
+    }
 
     $("go-theatre").addEventListener("click", goToTheatre);
     $("retry").addEventListener("click", function () { loadPatient(); });

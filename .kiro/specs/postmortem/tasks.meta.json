@@ -1031,6 +1031,11 @@
         "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796311415869
+      },
+      {
+        "executionId": "7de95610-bf99-4ce1-82da-288390c59db8",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796398329783
       }
     ],
     "19. Round-3 review fixes (docs/reviews/round3/summary.md)": [
@@ -1038,6 +1043,42 @@
         "executionId": "47d680cf-98e7-4da2-a6d4-af42907ab7d0",
         "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
         "timestamp": 1796311416766
+      }
+    ],
+    "20.1 Small UI fixes in the theatre and header": [
+      {
+        "executionId": "7de95610-bf99-4ce1-82da-288390c59db8",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796398332330
+      },
+      {
+        "executionId": "7de95610-bf99-4ce1-82da-288390c59db8",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796399497982
+      },
+      {
+        "executionId": "c4cb0a5b-eb1b-47e6-a701-1733cde643f9",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796401336057
+      }
+    ],
+    "20.2 Submission text made exact": [
+      {
+        "executionId": "7de95610-bf99-4ce1-82da-288390c59db8",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796399498991
+      },
+      {
+        "executionId": "c4cb0a5b-eb1b-47e6-a701-1733cde643f9",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796401334989
+      }
+    ],
+    "20. Round-4 review fixes (docs/reviews/round4/summary.md)": [
+      {
+        "executionId": "c4cb0a5b-eb1b-47e6-a701-1733cde643f9",
+        "chatSessionId": "sess_c5ba47eb-66d0-429e-86f6-33e778d785fd",
+        "timestamp": 1796401336172
       }
     ]
   }
